@@ -10,9 +10,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::ast::TypeTag;
+use crate::ast::{BinOp, TypeTag};
 use crate::bytecode::*;
 use crate::error::{ErrorKind, LullError};
+use crate::fxhash::FxHashMap;
 use crate::host::Host;
 use crate::stdlib;
 use crate::table::Table;
@@ -70,6 +71,34 @@ enum ModuleState {
     Loaded(Value),
 }
 
+/// Binary operator kind used by the fused superinstructions.
+#[derive(Clone, Copy)]
+enum BinKind {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[inline(always)]
+fn cmp_numbers(kind: BinKind, x: f64, y: f64) -> bool {
+    match kind {
+        BinKind::Lt => x < y,
+        BinKind::Le => x <= y,
+        BinKind::Gt => x > y,
+        BinKind::Ge => x >= y,
+        BinKind::Eq => x == y,
+        _ => x != y,
+    }
+}
+
 /// Direct-mapped monomorphic cache for `Instance` member resolution.
 const MEMBER_CACHE_LEN: usize = 64;
 
@@ -102,6 +131,33 @@ fn member_cache_index(class_id: u64, name: &Arc<str>) -> usize {
     ((h ^ (h >> 29)) as usize) & (MEMBER_CACHE_LEN - 1)
 }
 
+/// Direct-mapped cache for global-name resolution (slot index or builtin native).
+const GLOBAL_CACHE_LEN: usize = 64;
+
+#[derive(Clone)]
+enum GlobalCacheKind {
+    Slot(usize),
+    Native(Arc<NativeFunction>),
+}
+
+#[derive(Clone)]
+struct GlobalCacheEntry {
+    /// Keeps the environment alive so its pointer identity stays unique.
+    env: Rc<RefCell<GlobalEnv>>,
+    /// Keeps the constant name alive so its pointer identity stays unique.
+    name: Arc<str>,
+    kind: GlobalCacheKind,
+}
+
+fn global_cache_index(env: &Rc<RefCell<GlobalEnv>>, name: &Arc<str>) -> usize {
+    let e = Rc::as_ptr(env) as *const u8 as usize as u64;
+    let p = Arc::as_ptr(name) as *const u8 as usize as u64;
+    let h = e
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (p >> 3).wrapping_mul(0x517C_C1B7_2722_0A95);
+    ((h ^ (h >> 29)) as usize) & (GLOBAL_CACHE_LEN - 1)
+}
+
 /// Runtime virtual machine.
 pub struct Vm {
     stack: Vec<Value>,
@@ -110,12 +166,13 @@ pub struct Vm {
     max_steps: Option<u64>,
     steps: u64,
     host: Arc<dyn Host>,
-    builtins: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
+    builtins: Arc<FxHashMap<Arc<str>, Arc<NativeFunction>>>,
     modules: HashMap<String, ModuleState>,
     next_class_id: u64,
     cancel_flag: Option<Arc<AtomicBool>>,
     cancelled: bool,
     member_cache: [Option<MemberCacheEntry>; MEMBER_CACHE_LEN],
+    global_cache: [Option<GlobalCacheEntry>; GLOBAL_CACHE_LEN],
 }
 
 impl Vm {
@@ -128,7 +185,7 @@ impl Vm {
     pub fn with_natives(
         host: Arc<dyn Host>,
         max_steps: Option<u64>,
-        natives: &HashMap<Arc<str>, Arc<NativeFunction>>,
+        natives: &FxHashMap<Arc<str>, Arc<NativeFunction>>,
     ) -> Self {
         let mut map = stdlib::builtins();
         for (k, v) in natives {
@@ -140,7 +197,7 @@ impl Vm {
     fn with_builtins(
         host: Arc<dyn Host>,
         max_steps: Option<u64>,
-        builtins: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
+        builtins: Arc<FxHashMap<Arc<str>, Arc<NativeFunction>>>,
     ) -> Self {
         Self {
             stack: Vec::new(),
@@ -155,13 +212,42 @@ impl Vm {
             cancel_flag: None,
             cancelled: false,
             member_cache: std::array::from_fn(|_| None),
+            global_cache: std::array::from_fn(|_| None),
         }
+    }
+
+    fn global_cache_get(
+        &self,
+        env: &Rc<RefCell<GlobalEnv>>,
+        name: &Arc<str>,
+    ) -> Option<GlobalCacheKind> {
+        let idx = global_cache_index(env, name);
+        let entry = self.global_cache[idx].as_ref()?;
+        if Rc::ptr_eq(&entry.env, env) && Arc::ptr_eq(&entry.name, name) {
+            Some(entry.kind.clone())
+        } else {
+            None
+        }
+    }
+
+    fn global_cache_store(
+        &mut self,
+        env: &Rc<RefCell<GlobalEnv>>,
+        name: &Arc<str>,
+        kind: GlobalCacheKind,
+    ) {
+        let idx = global_cache_index(env, name);
+        self.global_cache[idx] = Some(GlobalCacheEntry {
+            env: env.clone(),
+            name: name.clone(),
+            kind,
+        });
     }
 
     /// Isolated VM for a `task` thread (shared native table + cancel flag).
     pub fn new_thread(
         host: Arc<dyn Host>,
-        natives: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
+        natives: Arc<FxHashMap<Arc<str>, Arc<NativeFunction>>>,
         max_steps: Option<u64>,
         cancel: Arc<AtomicBool>,
     ) -> Self {
@@ -241,6 +327,177 @@ impl Vm {
     // Helpers
     // ------------------------------------------------------------------
 
+    /// Reads a plain local slot (dereferencing a cell when the slot holds one).
+    #[inline(always)]
+    fn local_get(&self, base: usize, slot: u16) -> Result<Value, LullError> {
+        let idx = base + slot as usize;
+        let raw = self
+            .stack
+            .get(idx)
+            .ok_or_else(|| self.rt("invalid local slot (internal error)"))?;
+        match raw {
+            Value::Cell(c) => Ok(c.borrow().clone()),
+            v => Ok(v.clone()),
+        }
+    }
+
+    #[inline(always)]
+    fn get_index_value(&self, object: Value, key: Value) -> Result<Value, LullError> {
+        let Value::Table(t) = object else {
+            return Err(self.type_err(format!(
+                "index access can only be done on a Table, found: {}",
+                object.type_name()
+            )));
+        };
+        match array_fast_index(&key) {
+            Some(i) => Ok(t.borrow().get_array_index(i)),
+            None => t.borrow().get(&key),
+        }
+    }
+
+    /// Compares two values for a fused comparison; error text matches the
+    /// non-fused comparison opcodes.
+    #[inline(always)]
+    fn cmp_values(&self, kind: BinKind, a: &Value, b: &Value) -> Result<bool, LullError> {
+        match kind {
+            BinKind::Eq => Ok(a.eq_value(b)),
+            BinKind::Ne => Ok(!a.eq_value(b)),
+            _ => {
+                let (Value::Number(x), Value::Number(y)) = (a, b) else {
+                    return Err(self.type_err(format!(
+                        "comparison can only be done with Number, found: {} and {}",
+                        a.type_name(),
+                        b.type_name()
+                    )));
+                };
+                Ok(cmp_numbers(kind, *x, *y))
+            }
+        }
+    }
+
+    /// Applies a binary operator to two values; error text matches the
+    /// non-fused `Add` / arithmetic / comparison opcodes.
+    fn bin_values(&self, kind: BinKind, a: Value, b: Value) -> Result<Value, LullError> {
+        match kind {
+            BinKind::Add => match (&a, &b) {
+                (Value::Number(x), Value::Number(y)) => Ok(Value::Number(x + y)),
+                (Value::String(x), Value::String(y)) => {
+                    let mut s = String::with_capacity(x.len() + y.len());
+                    s.push_str(x);
+                    s.push_str(y);
+                    Ok(Value::from_string(s))
+                }
+                _ => Err(self.type_err(format!(
+                    "'+' operator cannot be used with these types: {} and {}",
+                    a.type_name(),
+                    b.type_name()
+                ))),
+            },
+            BinKind::Sub | BinKind::Mul | BinKind::Div | BinKind::Mod => {
+                let (Value::Number(x), Value::Number(y)) = (&a, &b) else {
+                    let sym = match kind {
+                        BinKind::Sub => "-",
+                        BinKind::Mul => "*",
+                        BinKind::Div => "/",
+                        _ => "%",
+                    };
+                    return Err(self.type_err(format!(
+                        "'{}' operator expects Number, found: {} and {}",
+                        sym,
+                        a.type_name(),
+                        b.type_name()
+                    )));
+                };
+                Ok(Value::Number(match kind {
+                    BinKind::Sub => x - y,
+                    BinKind::Mul => x * y,
+                    BinKind::Div => x / y,
+                    _ => x % y,
+                }))
+            }
+            BinKind::Eq => Ok(Value::Bool(a.eq_value(&b))),
+            BinKind::Ne => Ok(Value::Bool(!a.eq_value(&b))),
+            _ => Ok(Value::Bool(self.cmp_values(kind, &a, &b)?)),
+        }
+    }
+
+    /// `CONST n; <binop>` fused: replaces the top of the stack in place.
+    #[inline(always)]
+    fn exec_const_op(&mut self, fi: usize, kind: BinKind, cidx: u32) -> Result<(), LullError> {
+        let y = match self.frames[fi].proto.chunk.constants.get(cidx as usize) {
+            Some(Constant::Number(n)) => *n,
+            _ => return Err(self.rt("invalid constant kind (internal error)")),
+        };
+        let len = self.stack.len();
+        if len == 0 {
+            return Err(self.rt("stack is empty (internal error)"));
+        }
+        let fast = match &self.stack[len - 1] {
+            Value::Number(x) => {
+                let x = *x;
+                Some(match kind {
+                    BinKind::Add => Value::Number(x + y),
+                    BinKind::Sub => Value::Number(x - y),
+                    BinKind::Mul => Value::Number(x * y),
+                    BinKind::Div => Value::Number(x / y),
+                    BinKind::Mod => Value::Number(x % y),
+                    _ => Value::Bool(cmp_numbers(kind, x, y)),
+                })
+            }
+            _ => None,
+        };
+        if let Some(v) = fast {
+            self.stack[len - 1] = v;
+            return Ok(());
+        }
+        let a = self.stack[len - 1].clone();
+        let v = self.bin_values(kind, a, Value::Number(y))?;
+        self.stack[len - 1] = v;
+        Ok(())
+    }
+
+    /// `GET_LOCAL a; GET_LOCAL b; <binop>` fused.
+    #[inline(always)]
+    fn exec_local_op(
+        &mut self,
+        fi: usize,
+        kind: BinKind,
+        sa: u16,
+        sb: u16,
+    ) -> Result<(), LullError> {
+        let base = self.frames[fi].base;
+        let ia = base + sa as usize;
+        let ib = base + sb as usize;
+        let slen = self.stack.len();
+        if ia >= slen || ib >= slen {
+            return Err(self.rt("invalid local slot (internal error)"));
+        }
+        let fast = match (&self.stack[ia], &self.stack[ib]) {
+            (Value::Number(x), Value::Number(y)) => {
+                let (x, y) = (*x, *y);
+                Some(match kind {
+                    BinKind::Add => Value::Number(x + y),
+                    BinKind::Sub => Value::Number(x - y),
+                    BinKind::Mul => Value::Number(x * y),
+                    BinKind::Div => Value::Number(x / y),
+                    BinKind::Mod => Value::Number(x % y),
+                    _ => Value::Bool(cmp_numbers(kind, x, y)),
+                })
+            }
+            _ => None,
+        };
+        let v = match fast {
+            Some(v) => v,
+            None => {
+                let a = self.local_get(base, sa)?;
+                let b = self.local_get(base, sb)?;
+                self.bin_values(kind, a, b)?
+            }
+        };
+        self.stack.push(v);
+        Ok(())
+    }
+
     fn rt(&self, msg: impl Into<String>) -> LullError {
         LullError::new(ErrorKind::RuntimeError, msg)
     }
@@ -249,26 +506,31 @@ impl Vm {
         LullError::new(ErrorKind::TypeError, msg)
     }
 
+    #[inline(always)]
     fn pop(&mut self) -> Result<Value, LullError> {
         self.stack
             .pop()
             .ok_or_else(|| self.rt("stack is empty (internal error)"))
     }
 
+    #[inline(always)]
     fn peek(&self) -> Result<&Value, LullError> {
         self.stack
             .last()
             .ok_or_else(|| self.rt("stack is empty (internal error)"))
     }
 
+    #[inline(always)]
     fn cur_frame_idx(&self) -> usize {
         self.frames.len() - 1
     }
 
+    #[inline(always)]
     fn base(&self) -> usize {
         self.frames[self.cur_frame_idx()].base
     }
 
+    #[inline(always)]
     fn cur_env(&self) -> Rc<RefCell<GlobalEnv>> {
         self.frames
             .last()
@@ -276,11 +538,13 @@ impl Vm {
             .unwrap_or_else(|| Rc::new(RefCell::new(GlobalEnv::new())))
     }
 
+    #[inline(always)]
     fn set_ip(&mut self, ip: usize) {
         let fi = self.cur_frame_idx();
         self.frames[fi].ip = ip;
     }
 
+    #[inline(always)]
     fn check_jump(&self, target: u32) -> Result<usize, LullError> {
         let fi = self.cur_frame_idx();
         let len = self.frames[fi].proto.chunk.code.len();
@@ -292,6 +556,7 @@ impl Vm {
     }
 
     /// Clones the `Arc<str>` handle of a string constant (refcount bump, no allocation).
+    #[inline(always)]
     fn const_arc(&self, idx: u32) -> Result<Arc<str>, LullError> {
         let fi = self.cur_frame_idx();
         match self.frames[fi].proto.chunk.constants.get(idx as usize) {
@@ -485,7 +750,26 @@ impl Vm {
                 | OpCode::JumpIfFalseKeep(t)
                 | OpCode::JumpIfTrueKeep(t)
                 | OpCode::JumpIfNotNil(t)
-                | OpCode::IterNext(t) => {
+                | OpCode::IterNext(t)
+                | OpCode::GetIndexJumpIfFalse(t)
+                | OpCode::LtJumpIfFalse(t)
+                | OpCode::LeJumpIfFalse(t)
+                | OpCode::GtJumpIfFalse(t)
+                | OpCode::GeJumpIfFalse(t)
+                | OpCode::EqJumpIfFalse(t)
+                | OpCode::NeJumpIfFalse(t) => {
+                    if (t as usize) <= ip {
+                        self.tick(fi, ip)?;
+                    }
+                }
+                OpCode::CmpJump(idx) => {
+                    let t = self.frames[fi]
+                        .proto
+                        .chunk
+                        .cmp_jumps
+                        .get(idx as usize)
+                        .map(|c| c.target)
+                        .unwrap_or(u32::MAX);
                     if (t as usize) <= ip {
                         self.tick(fi, ip)?;
                     }
@@ -532,6 +816,7 @@ impl Vm {
         self.handlers.clear();
     }
 
+    #[inline(always)]
     fn exec_step(&mut self, op: OpCode, fi: usize) -> Result<Step, LullError> {
         match op {
             OpCode::Const(idx) => {
@@ -555,7 +840,6 @@ impl Vm {
             OpCode::GetLocal(slot) => {
                 // A slot can be reused; whether it is a cell is determined from
                 // the runtime value itself.
-                let fi = self.cur_frame_idx();
                 let idx = self.frames[fi].base + slot as usize;
                 let raw = self
                     .stack
@@ -570,7 +854,6 @@ impl Vm {
             }
             OpCode::SetLocal(slot) => {
                 let value = self.pop()?;
-                let fi = self.cur_frame_idx();
                 let idx = self.frames[fi].base + slot as usize;
                 if idx >= self.stack.len() {
                     return Err(self.rt("invalid local slot (internal error)"));
@@ -587,8 +870,25 @@ impl Vm {
             }
             OpCode::GetGlobal(cidx) => {
                 let name_arc = self.const_arc(cidx)?;
-                let name: &str = &name_arc;
                 let env = self.cur_env();
+                if let Some(kind) = self.global_cache_get(&env, &name_arc) {
+                    match kind {
+                        GlobalCacheKind::Slot(slot) => {
+                            let e = env.borrow();
+                            let g = &e.slots[slot];
+                            if !g.is_temp {
+                                let v = g.value.clone();
+                                self.stack.push(v);
+                                return Ok(Step::Continue);
+                            }
+                        }
+                        GlobalCacheKind::Native(nf) => {
+                            self.stack.push(Value::Native(nf));
+                            return Ok(Step::Continue);
+                        }
+                    }
+                }
+                let name: &str = &name_arc;
                 let found = {
                     let mut e = env.borrow_mut();
                     // Defensive: even if the compiler has no temp info, the global
@@ -609,12 +909,17 @@ impl Vm {
                             None => {}
                         }
                     }
-                    e.globals.get(name).map(|g| g.value.clone())
+                    e.globals
+                        .get(name)
+                        .map(|&slot| (slot, e.slots[slot].value.clone()))
                 };
-                if let Some(v) = found {
+                if let Some((slot, v)) = found {
+                    self.global_cache_store(&env, &name_arc, GlobalCacheKind::Slot(slot));
                     self.stack.push(v);
                 } else if let Some(nf) = self.builtins.get(&*name_arc) {
-                    self.stack.push(Value::Native(nf.clone()));
+                    let nf = nf.clone();
+                    self.global_cache_store(&env, &name_arc, GlobalCacheKind::Native(nf.clone()));
+                    self.stack.push(Value::Native(nf));
                 } else if let Some(v) = stdlib::builtin_table(&name_arc) {
                     self.stack.push(v);
                 } else {
@@ -623,15 +928,33 @@ impl Vm {
             }
             OpCode::SetGlobal(cidx) => {
                 let name_arc = self.const_arc(cidx)?;
-                let name: &str = &name_arc;
                 let value = self.pop()?;
                 let env = self.cur_env();
+                if let Some(GlobalCacheKind::Slot(slot)) = self.global_cache_get(&env, &name_arc) {
+                    let mut e = env.borrow_mut();
+                    if !e.slots[slot].is_temp {
+                        let g = &mut e.slots[slot];
+                        if g.is_val {
+                            return Err(LullError::new(
+                                ErrorKind::MutabilityError,
+                                "cannot assign to a constant (val) global variable",
+                            ));
+                        }
+                        if let Some(tag) = g.type_tag {
+                            check_type(tag, &value)?;
+                        }
+                        g.value = value;
+                        return Ok(Step::Continue);
+                    }
+                }
+                let name: &str = &name_arc;
                 let mut e = env.borrow_mut();
-                let Some(g) = e.globals.get(name) else {
+                let Some(slot) = e.globals.get(name).copied() else {
                     return Err(self.rt(format!("undefined: {}", name_arc)));
                 };
-                let is_val = g.is_val;
-                let type_tag = g.type_tag;
+                let is_val = e.slots[slot].is_val;
+                let type_tag = e.slots[slot].type_tag;
+                let is_temp = e.slots[slot].is_temp;
                 if is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
@@ -641,31 +964,34 @@ impl Vm {
                 if let Some(tag) = type_tag {
                     check_type(tag, &value)?;
                 }
-                if let Some(t) = e.global_temps.get(name).copied() {
-                    if t.is_val {
-                        return Err(LullError::new(
-                            ErrorKind::MutabilityError,
-                            format!("temp '{}' is val and cannot be written", name_arc),
-                        ));
-                    }
-                    match t.write {
-                        Some(0) => {
+                if is_temp {
+                    if let Some(t) = e.global_temps.get(name).copied() {
+                        if t.is_val {
                             return Err(LullError::new(
-                                ErrorKind::TempExpiredError,
-                                format!("temp '{}' write quota exhausted", name_arc),
+                                ErrorKind::MutabilityError,
+                                format!("temp '{}' is val and cannot be written", name_arc),
                             ));
                         }
-                        Some(n) => {
-                            if let Some(gt) = e.global_temps.get_mut(name) {
-                                gt.write = Some(n - 1);
+                        match t.write {
+                            Some(0) => {
+                                return Err(LullError::new(
+                                    ErrorKind::TempExpiredError,
+                                    format!("temp '{}' write quota exhausted", name_arc),
+                                ));
                             }
+                            Some(n) => {
+                                if let Some(gt) = e.global_temps.get_mut(name) {
+                                    gt.write = Some(n - 1);
+                                }
+                            }
+                            None => {}
                         }
-                        None => {}
                     }
                 }
-                if let Some(g) = e.globals.get_mut(name) {
-                    g.value = value;
-                }
+                e.slots[slot].value = value;
+                drop(e);
+                self.global_cache_store(&env, &name_arc, GlobalCacheKind::Slot(slot));
+                return Ok(Step::Continue);
             }
             OpCode::DeclGlobal(info_idx) => {
                 let info = self.frames[fi]
@@ -678,55 +1004,91 @@ impl Vm {
                 let gname_arc = self.const_arc(info.name)?;
                 let value = self.pop()?;
                 let env = self.cur_env();
-                let mut e = env.borrow_mut();
-                if e.globals.contains_key(&*gname_arc) {
-                    return Err(self.rt(format!("global '{}' is already defined", gname_arc)));
-                }
-                let gname: Rc<str> = Rc::from(&*gname_arc);
-                e.globals.insert(
-                    gname.clone(),
-                    GlobalSlot {
+                {
+                    let mut e = env.borrow_mut();
+                    if e.globals.contains_key(&*gname_arc) {
+                        return Err(self.rt(format!("global '{}' is already defined", gname_arc)));
+                    }
+                    let gname: Rc<str> = Rc::from(&*gname_arc);
+                    let slot = e.slots.len();
+                    e.slots.push(GlobalSlot {
                         value,
                         is_val: info.is_val,
                         type_tag: info.type_tag,
-                    },
-                );
-                if info.is_temp {
-                    e.global_temps.insert(
-                        gname,
-                        GlobalTemp {
-                            read: info.read,
-                            write: info.write,
-                            is_val: info.is_val,
-                        },
-                    );
+                        is_temp: info.is_temp,
+                    });
+                    e.globals.insert(gname.clone(), slot);
+                    if info.is_temp {
+                        e.global_temps.insert(
+                            gname,
+                            GlobalTemp {
+                                read: info.read,
+                                write: info.write,
+                                is_val: info.is_val,
+                            },
+                        );
+                    }
+                }
+                // A new declaration may shadow a cached builtin resolution.
+                for c in self.global_cache.iter_mut() {
+                    *c = None;
                 }
             }
             OpCode::Add => {
-                let b = self.pop()?;
-                let a = self.pop()?;
-                let v = match (&a, &b) {
-                    (Value::Number(x), Value::Number(y)) => Value::Number(x + y),
-                    (Value::String(x), Value::String(y)) => {
-                        let mut s = String::with_capacity(x.len() + y.len());
-                        s.push_str(x);
-                        s.push_str(y);
-                        Value::from_string(s)
-                    }
-                    _ => {
-                        return Err(self.type_err(format!(
-                            "'+' operator cannot be used with these types: {} and {}",
-                            a.type_name(),
-                            b.type_name()
-                        )));
-                    }
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                // In-place Number fast path: result overwrites the left operand.
+                let fast = match (&self.stack[len - 2], &self.stack[len - 1]) {
+                    (Value::Number(x), Value::Number(y)) => Some(*x + *y),
+                    _ => None,
                 };
-                self.stack.push(v);
+                if let Some(r) = fast {
+                    self.stack[len - 2] = Value::Number(r);
+                    self.stack.pop();
+                } else {
+                    let b = self.pop()?;
+                    let a = self.pop()?;
+                    let v = match (&a, &b) {
+                        (Value::String(x), Value::String(y)) => {
+                            let mut s = String::with_capacity(x.len() + y.len());
+                            s.push_str(x);
+                            s.push_str(y);
+                            Value::from_string(s)
+                        }
+                        _ => {
+                            return Err(self.type_err(format!(
+                                "'+' operator cannot be used with these types: {} and {}",
+                                a.type_name(),
+                                b.type_name()
+                            )));
+                        }
+                    };
+                    self.stack.push(v);
+                }
             }
             OpCode::Sub | OpCode::Mul | OpCode::Div | OpCode::Mod | OpCode::Pow => {
-                let b = self.pop()?;
-                let a = self.pop()?;
-                let (Value::Number(x), Value::Number(y)) = (&a, &b) else {
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                let fast = match (&self.stack[len - 2], &self.stack[len - 1]) {
+                    (Value::Number(x), Value::Number(y)) => Some(match op {
+                        OpCode::Sub => *x - *y,
+                        OpCode::Mul => *x * *y,
+                        OpCode::Div => *x / *y,
+                        OpCode::Mod => *x % *y,
+                        _ => x.powf(*y),
+                    }),
+                    _ => None,
+                };
+                if let Some(r) = fast {
+                    self.stack[len - 2] = Value::Number(r);
+                    self.stack.pop();
+                } else {
+                    let b = self.pop()?;
+                    let a = self.pop()?;
                     let sym = match op {
                         OpCode::Sub => "-",
                         OpCode::Mul => "*",
@@ -740,53 +1102,213 @@ impl Vm {
                         a.type_name(),
                         b.type_name()
                     )));
-                };
-                let r = match op {
-                    OpCode::Sub => x - y,
-                    OpCode::Mul => x * y,
-                    OpCode::Div => x / y,
-                    OpCode::Mod => x % y,
-                    _ => x.powf(*y),
-                };
-                self.stack.push(Value::Number(r));
+                }
             }
             OpCode::Neg => {
-                let a = self.pop()?;
-                let Value::Number(x) = a else {
-                    return Err(self.type_err(format!(
-                        "'-' operator expects Number, found: {}",
-                        a.type_name()
-                    )));
-                };
-                self.stack.push(Value::Number(-x));
+                let len = self.stack.len();
+                if len == 0 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                if let Value::Number(x) = &self.stack[len - 1] {
+                    self.stack[len - 1] = Value::Number(-*x);
+                } else {
+                    let a = self.pop()?;
+                    let Value::Number(x) = a else {
+                        return Err(self.type_err(format!(
+                            "'-' operator expects Number, found: {}",
+                            a.type_name()
+                        )));
+                    };
+                    self.stack.push(Value::Number(-x));
+                }
             }
             OpCode::Not => {
-                let a = self.pop()?;
-                self.stack.push(Value::Bool(!a.truthy()));
+                let len = self.stack.len();
+                let a = self
+                    .stack
+                    .last()
+                    .ok_or_else(|| self.rt("stack is empty (internal error)"))?;
+                let b = !a.truthy();
+                self.stack[len - 1] = Value::Bool(b);
             }
             OpCode::Eq | OpCode::Ne => {
-                let b = self.pop()?;
-                let a = self.pop()?;
-                let eq = a.eq_value(&b);
-                self.stack.push(Value::Bool(if op == OpCode::Eq { eq } else { !eq }));
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                let fast = match (&self.stack[len - 2], &self.stack[len - 1]) {
+                    (Value::Number(x), Value::Number(y)) => {
+                        Some(if op == OpCode::Eq { x == y } else { x != y })
+                    }
+                    _ => None,
+                };
+                if let Some(eq) = fast {
+                    self.stack[len - 2] = Value::Bool(eq);
+                    self.stack.pop();
+                } else {
+                    let b = self.pop()?;
+                    let a = self.pop()?;
+                    let eq = a.eq_value(&b);
+                    self.stack.push(Value::Bool(if op == OpCode::Eq { eq } else { !eq }));
+                }
             }
             OpCode::Lt | OpCode::Le | OpCode::Gt | OpCode::Ge => {
-                let b = self.pop()?;
-                let a = self.pop()?;
-                let (Value::Number(x), Value::Number(y)) = (&a, &b) else {
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                let fast = match (&self.stack[len - 2], &self.stack[len - 1]) {
+                    (Value::Number(x), Value::Number(y)) => Some(match op {
+                        OpCode::Lt => x < y,
+                        OpCode::Le => x <= y,
+                        OpCode::Gt => x > y,
+                        _ => x >= y,
+                    }),
+                    _ => None,
+                };
+                if let Some(r) = fast {
+                    self.stack[len - 2] = Value::Bool(r);
+                    self.stack.pop();
+                } else {
+                    let b = self.pop()?;
+                    let a = self.pop()?;
                     return Err(self.type_err(format!(
                         "comparison can only be done with Number, found: {} and {}",
                         a.type_name(),
                         b.type_name()
                     )));
+                }
+            }
+            OpCode::AddConst(c) => self.exec_const_op(fi, BinKind::Add, c)?,
+            OpCode::SubConst(c) => self.exec_const_op(fi, BinKind::Sub, c)?,
+            OpCode::MulConst(c) => self.exec_const_op(fi, BinKind::Mul, c)?,
+            OpCode::DivConst(c) => self.exec_const_op(fi, BinKind::Div, c)?,
+            OpCode::ModConst(c) => self.exec_const_op(fi, BinKind::Mod, c)?,
+            OpCode::LtConst(c) => self.exec_const_op(fi, BinKind::Lt, c)?,
+            OpCode::LeConst(c) => self.exec_const_op(fi, BinKind::Le, c)?,
+            OpCode::GtConst(c) => self.exec_const_op(fi, BinKind::Gt, c)?,
+            OpCode::GeConst(c) => self.exec_const_op(fi, BinKind::Ge, c)?,
+            OpCode::EqConst(c) => self.exec_const_op(fi, BinKind::Eq, c)?,
+            OpCode::NeConst(c) => self.exec_const_op(fi, BinKind::Ne, c)?,
+            OpCode::AddLocal(a, b) => self.exec_local_op(fi, BinKind::Add, a, b)?,
+            OpCode::SubLocal(a, b) => self.exec_local_op(fi, BinKind::Sub, a, b)?,
+            OpCode::MulLocal(a, b) => self.exec_local_op(fi, BinKind::Mul, a, b)?,
+            OpCode::DivLocal(a, b) => self.exec_local_op(fi, BinKind::Div, a, b)?,
+            OpCode::ModLocal(a, b) => self.exec_local_op(fi, BinKind::Mod, a, b)?,
+            OpCode::LtLocal(a, b) => self.exec_local_op(fi, BinKind::Lt, a, b)?,
+            OpCode::LeLocal(a, b) => self.exec_local_op(fi, BinKind::Le, a, b)?,
+            OpCode::GtLocal(a, b) => self.exec_local_op(fi, BinKind::Gt, a, b)?,
+            OpCode::GeLocal(a, b) => self.exec_local_op(fi, BinKind::Ge, a, b)?,
+            OpCode::EqLocal(a, b) => self.exec_local_op(fi, BinKind::Eq, a, b)?,
+            OpCode::NeLocal(a, b) => self.exec_local_op(fi, BinKind::Ne, a, b)?,
+            OpCode::IncLocal(slot) | OpCode::DecLocal(slot) => {
+                let delta = if matches!(op, OpCode::IncLocal(_)) {
+                    1.0
+                } else {
+                    -1.0
                 };
-                let r = match op {
-                    OpCode::Lt => x < y,
-                    OpCode::Le => x <= y,
-                    OpCode::Gt => x > y,
-                    _ => x >= y,
+                let base = self.frames[fi].base;
+                let idx = base + slot as usize;
+                let Some(top) = self.stack.get(idx) else {
+                    return Err(self.rt("invalid local slot (internal error)"));
                 };
-                self.stack.push(Value::Bool(r));
+                match top {
+                    Value::Number(n) => {
+                        let r = *n + delta;
+                        self.stack[idx] = Value::Number(r);
+                    }
+                    Value::Cell(c) => {
+                        let next = match &*c.borrow() {
+                            Value::Number(n) => *n + delta,
+                            other => {
+                                let tn = other.type_name();
+                                return Err(self.type_err(format!(
+                                    "'+' operator cannot be used with these types: {} and Number",
+                                    tn
+                                )));
+                            }
+                        };
+                        *c.borrow_mut() = Value::Number(next);
+                    }
+                    other => {
+                        return Err(self.type_err(format!(
+                            "'+' operator cannot be used with these types: {} and Number",
+                            other.type_name()
+                        )));
+                    }
+                }
+            }
+            OpCode::LtJumpIfFalse(t)
+            | OpCode::LeJumpIfFalse(t)
+            | OpCode::GtJumpIfFalse(t)
+            | OpCode::GeJumpIfFalse(t)
+            | OpCode::EqJumpIfFalse(t)
+            | OpCode::NeJumpIfFalse(t) => {
+                let kind = match op {
+                    OpCode::LtJumpIfFalse(_) => BinKind::Lt,
+                    OpCode::LeJumpIfFalse(_) => BinKind::Le,
+                    OpCode::GtJumpIfFalse(_) => BinKind::Gt,
+                    OpCode::GeJumpIfFalse(_) => BinKind::Ge,
+                    OpCode::EqJumpIfFalse(_) => BinKind::Eq,
+                    _ => BinKind::Ne,
+                };
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(self.rt("stack is empty (internal error)"));
+                }
+                let is_num = matches!(
+                    (&self.stack[len - 2], &self.stack[len - 1]),
+                    (Value::Number(_), Value::Number(_))
+                );
+                let cond = if is_num {
+                    let (Value::Number(x), Value::Number(y)) =
+                        (&self.stack[len - 2], &self.stack[len - 1])
+                    else {
+                        unreachable!()
+                    };
+                    let (x, y) = (*x, *y);
+                    self.stack.truncate(len - 2);
+                    cmp_numbers(kind, x, y)
+                } else {
+                    let b = self.pop()?;
+                    let a = self.pop()?;
+                    self.cmp_values(kind, &a, &b)?
+                };
+                if !cond {
+                    let t = self.check_jump(t)?;
+                    self.set_ip(t);
+                }
+            }
+            OpCode::CmpJump(idx) => {
+                let info = *self.frames[fi]
+                    .proto
+                    .chunk
+                    .cmp_jumps
+                    .get(idx as usize)
+                    .ok_or_else(|| self.rt("invalid comparison metadata (internal error)"))?;
+                let base = self.frames[fi].base;
+                let lhs = match info.lhs {
+                    CmpOperand::Number(n) => Value::Number(n),
+                    CmpOperand::Local(s) => self.local_get(base, s)?,
+                };
+                let rhs = match info.rhs {
+                    CmpOperand::Number(n) => Value::Number(n),
+                    CmpOperand::Local(s) => self.local_get(base, s)?,
+                };
+                let kind = match info.op {
+                    BinOp::Lt => BinKind::Lt,
+                    BinOp::Le => BinKind::Le,
+                    BinOp::Gt => BinKind::Gt,
+                    BinOp::Ge => BinKind::Ge,
+                    BinOp::Eq => BinKind::Eq,
+                    BinOp::Ne => BinKind::Ne,
+                    _ => return Err(self.rt("invalid comparison op (internal error)")),
+                };
+                let cond = self.cmp_values(kind, &lhs, &rhs)?;
+                if !cond {
+                    let t = self.check_jump(info.target)?;
+                    self.set_ip(t);
+                }
             }
             OpCode::Jump(target) => {
                 let t = self.check_jump(target)?;
@@ -866,17 +1388,30 @@ impl Vm {
             OpCode::GetIndex => {
                 let key = self.pop()?;
                 let object = self.pop()?;
-                let Value::Table(t) = object else {
-                    return Err(self.type_err(format!(
-                        "index access can only be done on a Table, found: {}",
-                        object.type_name()
-                    )));
-                };
-                let v = match array_fast_index(&key) {
-                    Some(i) => t.borrow().get_array_index(i),
-                    None => t.borrow().get(&key)?,
-                };
+                let v = self.get_index_value(object, key)?;
                 self.stack.push(v);
+            }
+            OpCode::GetIndexLocal(slot) => {
+                let base = self.frames[fi].base;
+                let key = self.local_get(base, slot)?;
+                let object = self.pop()?;
+                let v = self.get_index_value(object, key)?;
+                self.stack.push(v);
+            }
+            OpCode::GetIndexJumpIfFalse(target) => {
+                let key = self.pop()?;
+                let object = self.pop()?;
+                let v = self.get_index_value(object, key)?;
+                if !v.truthy() {
+                    let t = self.check_jump(target)?;
+                    self.set_ip(t);
+                }
+            }
+            OpCode::GetMemberLocal { slot, name } => {
+                let name = self.const_arc(name)?;
+                let base = self.frames[fi].base;
+                let object = self.local_get(base, slot)?;
+                self.get_member(object, &name)?;
             }
             OpCode::SetIndex => {
                 let value = self.pop()?;
@@ -961,8 +1496,7 @@ impl Vm {
                     TempLoc::Global(gname) => {
                         let env = self.cur_env();
                         let e = env.borrow();
-                        e.globals
-                            .get(gname)
+                        e.get_slot(gname)
                             .map(|g| g.value.clone())
                             .unwrap_or(Value::Nil)
                     }
@@ -1005,7 +1539,7 @@ impl Vm {
                     TempLoc::Global(gname) => {
                         let env = self.cur_env();
                         let mut e = env.borrow_mut();
-                        if let Some(g) = e.globals.get_mut(gname) {
+                        if let Some(g) = e.get_slot_mut(gname) {
                             g.value = value;
                         } else {
                             return Err(self.rt(format!("undefined: {}", gname)));
@@ -1206,7 +1740,7 @@ impl Vm {
                 let popped = self.stack.split_off(start);
                 let mut it = popped.into_iter();
                 let mut fields = Vec::with_capacity(class_def.fields.len());
-                let mut field_index = HashMap::new();
+                let mut field_index = FxHashMap::default();
                 for (i, fd) in class_def.fields.iter().enumerate() {
                     let Some(v) = it.next() else {
                         return Err(self.rt("missing field initializer (internal error)"));
@@ -1223,7 +1757,7 @@ impl Vm {
                         init: cl,
                     });
                 }
-                let mut methods = HashMap::new();
+                let mut methods = FxHashMap::default();
                 for md in &class_def.methods {
                     let Some(v) = it.next() else {
                         return Err(self.rt("missing method closure (internal error)"));
@@ -1849,7 +2383,7 @@ impl Vm {
                 let e = env.borrow();
                 for name in &proto.exports {
                     let key: Rc<str> = Rc::from(&**name);
-                    if let Some(slot) = e.globals.get(&key) {
+                    if let Some(slot) = e.get_slot(&key) {
                         let _ = table.set(
                             Value::String(Rc::from(&**name)),
                             slot.value.clone(),

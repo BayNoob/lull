@@ -3,6 +3,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+
+use crate::fxhash::FxHashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -47,7 +49,7 @@ pub fn disasm(source: &str, source_name: &str) -> Result<String, LullError> {
 pub struct Engine {
     host: Arc<dyn Host>,
     max_steps: Option<u64>,
-    natives: HashMap<Arc<str>, Arc<NativeFunction>>,
+    natives: FxHashMap<Arc<str>, Arc<NativeFunction>>,
 }
 
 impl Engine {
@@ -55,7 +57,7 @@ impl Engine {
         Self {
             host,
             max_steps: None,
-            natives: HashMap::new(),
+            natives: FxHashMap::default(),
         }
     }
 

@@ -88,6 +88,7 @@ struct FnState {
     constant_map: HashMap<ConstKey, u32>,
     lines: Vec<(u32, u32)>,
     decl_infos: Vec<DeclInfo>,
+    cmp_jumps: Vec<CmpJumpInfo>,
     local_flags: Vec<LocalFlag>,
     local_count: u16,
     temp_infos: Vec<TempInfo>,
@@ -118,6 +119,7 @@ impl FnState {
             constant_map: HashMap::new(),
             lines: Vec::new(),
             decl_infos: Vec::new(),
+            cmp_jumps: Vec::new(),
             local_flags: Vec::new(),
             local_count: 0,
             temp_infos: Vec::new(),
@@ -231,6 +233,7 @@ fn finish_state(
             constants: f.constants,
             lines: f.lines,
             decl_infos: f.decl_infos,
+            cmp_jumps: f.cmp_jumps,
         },
         local_count: f.local_count,
         local_flags: f.local_flags,
@@ -781,16 +784,203 @@ impl Compiler {
     }
 
     fn patch_jump(&mut self, ip: usize, target: usize) {
-        match &mut self.cur_mut().code[ip] {
+        let f = self.cur_mut();
+        match &mut f.code[ip] {
             OpCode::Jump(t)
             | OpCode::JumpIfFalse(t)
             | OpCode::JumpIfFalseKeep(t)
             | OpCode::JumpIfTrueKeep(t)
             | OpCode::JumpIfNotNil(t)
             | OpCode::IterNext(t)
-            | OpCode::PushTry(t) => *t = target as u32,
+            | OpCode::PushTry(t)
+            | OpCode::GetIndexJumpIfFalse(t)
+            | OpCode::LtJumpIfFalse(t)
+            | OpCode::LeJumpIfFalse(t)
+            | OpCode::GtJumpIfFalse(t)
+            | OpCode::GeJumpIfFalse(t)
+            | OpCode::EqJumpIfFalse(t)
+            | OpCode::NeJumpIfFalse(t) => *t = target as u32,
+            OpCode::CmpJump(idx) => {
+                let idx = *idx as usize;
+                let target = target as u32;
+                if let Some(info) = f.cmp_jumps.get_mut(idx) {
+                    info.target = target;
+                }
+            }
             other => panic!("patch_jump: not a jump opcode: {:?}", other),
         }
+    }
+
+    /// Target of any jump-like opcode already emitted with a concrete target.
+    fn op_jump_target(&self, op: &OpCode) -> Option<u32> {
+        match op {
+            OpCode::Jump(t)
+            | OpCode::JumpIfFalse(t)
+            | OpCode::JumpIfFalseKeep(t)
+            | OpCode::JumpIfTrueKeep(t)
+            | OpCode::JumpIfNotNil(t)
+            | OpCode::IterNext(t)
+            | OpCode::PushTry(t)
+            | OpCode::GetIndexJumpIfFalse(t)
+            | OpCode::LtJumpIfFalse(t)
+            | OpCode::LeJumpIfFalse(t)
+            | OpCode::GtJumpIfFalse(t)
+            | OpCode::GeJumpIfFalse(t)
+            | OpCode::EqJumpIfFalse(t)
+            | OpCode::NeJumpIfFalse(t) => (*t != u32::MAX).then_some(*t),
+            OpCode::CmpJump(idx) => {
+                let f = self.cur();
+                f.cmp_jumps
+                    .get(*idx as usize)
+                    .map(|c| c.target)
+                    .filter(|t| *t != u32::MAX)
+            }
+            _ => None,
+        }
+    }
+
+    /// True when some already-patched jump targets `target`; fusing the last
+    /// instruction into a branch would otherwise move that landing pad.
+    fn has_jump_to(&self, target: usize) -> bool {
+        let f = self.cur();
+        f.code
+            .iter()
+            .any(|op| self.op_jump_target(op) == Some(target as u32))
+    }
+
+    /// Emits a branch-on-false for the condition just compiled. Fuses a
+    /// trailing `GetIndex` / comparison into a combined branch instruction
+    /// when nothing jumps to the current code end.
+    fn emit_branch_jump(&mut self) -> usize {
+        let (l, c) = {
+            let f = self.cur();
+            (f.cur_line, f.cur_col)
+        };
+        let len = self.cur().code.len();
+        if len > 0 && !self.has_jump_to(len) {
+            let fused = match self.cur().code[len - 1] {
+                OpCode::GetIndex => Some(OpCode::GetIndexJumpIfFalse(u32::MAX)),
+                OpCode::Lt => Some(OpCode::LtJumpIfFalse(u32::MAX)),
+                OpCode::Le => Some(OpCode::LeJumpIfFalse(u32::MAX)),
+                OpCode::Gt => Some(OpCode::GtJumpIfFalse(u32::MAX)),
+                OpCode::Ge => Some(OpCode::GeJumpIfFalse(u32::MAX)),
+                OpCode::Eq => Some(OpCode::EqJumpIfFalse(u32::MAX)),
+                OpCode::Ne => Some(OpCode::NeJumpIfFalse(u32::MAX)),
+                _ => None,
+            };
+            if let Some(op) = fused {
+                self.cur_mut().code[len - 1] = op;
+                return len - 1;
+            }
+        }
+        self.emit(OpCode::JumpIfFalse(u32::MAX), l, c)
+    }
+
+    /// Compiles a condition followed by a branch-if-false and returns the
+    /// branch instruction's ip (for `patch_jump`).
+    fn emit_cond_jump(&mut self, cond: &Expr) -> Result<usize, LullError> {
+        if let Some((op, lhs, rhs)) = self.cmp_cond_parts(cond) {
+            let idx = self.cur().cmp_jumps.len() as u32;
+            self.cur_mut().cmp_jumps.push(CmpJumpInfo {
+                op,
+                lhs,
+                rhs,
+                target: u32::MAX,
+            });
+            self.set_pos(cond.line, cond.col);
+            return Ok(self.emit_here(OpCode::CmpJump(idx)));
+        }
+        self.compile_expr(cond)?;
+        Ok(self.emit_branch_jump())
+    }
+
+    /// Matches conditions of the form `<local|number> <cmp> <local|number>`.
+    fn cmp_cond_parts(&self, cond: &Expr) -> Option<(BinOp, CmpOperand, CmpOperand)> {
+        let ExprKind::Binary(op, a, b) = &cond.kind else {
+            return None;
+        };
+        if !matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        ) {
+            return None;
+        }
+        let lhs = self.cmp_operand(a)?;
+        let rhs = self.cmp_operand(b)?;
+        if matches!(lhs, CmpOperand::Number(_)) && matches!(rhs, CmpOperand::Number(_)) {
+            return None;
+        }
+        Some((*op, lhs, rhs))
+    }
+
+    fn cmp_operand(&self, e: &Expr) -> Option<CmpOperand> {
+        match &e.kind {
+            ExprKind::Number(n) => Some(CmpOperand::Number(*n)),
+            ExprKind::Ident(name) => {
+                let slot = self.plain_local(name)?;
+                Some(CmpOperand::Local(slot))
+            }
+            _ => None,
+        }
+    }
+
+    /// Slot of a plain (non-temp) local variable named `name`.
+    fn plain_local(&self, name: &str) -> Option<u16> {
+        let lv = self.lookup_local(name)?;
+        if lv.is_temp {
+            None
+        } else {
+            Some(lv.slot)
+        }
+    }
+
+    /// Opcode for `BinOp` with a Number constant on the right.
+    fn bin_const_opcode(op: BinOp, cidx: u32) -> Option<OpCode> {
+        Some(match op {
+            BinOp::Add => OpCode::AddConst(cidx),
+            BinOp::Sub => OpCode::SubConst(cidx),
+            BinOp::Mul => OpCode::MulConst(cidx),
+            BinOp::Div => OpCode::DivConst(cidx),
+            BinOp::Mod => OpCode::ModConst(cidx),
+            BinOp::Lt => OpCode::LtConst(cidx),
+            BinOp::Le => OpCode::LeConst(cidx),
+            BinOp::Gt => OpCode::GtConst(cidx),
+            BinOp::Ge => OpCode::GeConst(cidx),
+            BinOp::Eq => OpCode::EqConst(cidx),
+            BinOp::Ne => OpCode::NeConst(cidx),
+            BinOp::Pow | BinOp::And | BinOp::Or => return None,
+        })
+    }
+
+    /// Opcode for `BinOp` with both operands in plain locals.
+    fn bin_local_opcode(op: BinOp, a: u16, b: u16) -> Option<OpCode> {
+        Some(match op {
+            BinOp::Add => OpCode::AddLocal(a, b),
+            BinOp::Sub => OpCode::SubLocal(a, b),
+            BinOp::Mul => OpCode::MulLocal(a, b),
+            BinOp::Div => OpCode::DivLocal(a, b),
+            BinOp::Mod => OpCode::ModLocal(a, b),
+            BinOp::Lt => OpCode::LtLocal(a, b),
+            BinOp::Le => OpCode::LeLocal(a, b),
+            BinOp::Gt => OpCode::GtLocal(a, b),
+            BinOp::Ge => OpCode::GeLocal(a, b),
+            BinOp::Eq => OpCode::EqLocal(a, b),
+            BinOp::Ne => OpCode::NeLocal(a, b),
+            BinOp::Pow | BinOp::And | BinOp::Or => return None,
+        })
+    }
+
+    /// Maps a compound assignment operator to the binary operator it applies.
+    fn assign_binop(op: AssignOp) -> Option<BinOp> {
+        Some(match op {
+            AssignOp::Add => BinOp::Add,
+            AssignOp::Sub => BinOp::Sub,
+            AssignOp::Mul => BinOp::Mul,
+            AssignOp::Div => BinOp::Div,
+            AssignOp::Mod => BinOp::Mod,
+            AssignOp::Pow => BinOp::Pow,
+            AssignOp::Assign => return None,
+        })
     }
 
     fn add_const(&mut self, c: Constant) -> u32 {
@@ -1534,8 +1724,21 @@ impl Compiler {
                     self.compile_ident_set(name, line, col)
                 } else {
                     self.compile_ident_get(name, target.line, target.col)?;
-                    self.compile_expr(value)?;
-                    self.emit(Self::binop_opcode(op).unwrap(), line, col);
+                    let mut fused = false;
+                    if let (ExprKind::Number(n), Some(bop)) =
+                        (&value.kind, Self::assign_binop(op))
+                    {
+                        if Self::bin_const_opcode(bop, 0).is_some() {
+                            let c = self.number_const(*n);
+                            let opc = Self::bin_const_opcode(bop, c).expect("supported op");
+                            self.emit(opc, line, col);
+                            fused = true;
+                        }
+                    }
+                    if !fused {
+                        self.compile_expr(value)?;
+                        self.emit(Self::binop_opcode(op).unwrap(), line, col);
+                    }
                     self.compile_ident_set(name, line, col)
                 }
             }
@@ -1576,6 +1779,22 @@ impl Compiler {
         match &target.kind {
             ExprKind::Ident(name) => {
                 self.emit_temp_mutability_check(name, line, col);
+                // Plain numeric local `x++`/`x--`: one superinstruction. A
+                // `Number` type check would always pass, so it is skipped too.
+                if let Some(lv) = self.lookup_local(name) {
+                    if !lv.is_temp
+                        && !lv.is_val
+                        && matches!(lv.type_tag, None | Some(TypeTag::Number))
+                    {
+                        let op = if inc {
+                            OpCode::IncLocal(lv.slot)
+                        } else {
+                            OpCode::DecLocal(lv.slot)
+                        };
+                        self.emit(op, line, col);
+                        return Ok(());
+                    }
+                }
                 self.compile_ident_get(name, target.line, target.col)?;
                 let c = self.number_const(delta);
                 self.emit(OpCode::Const(c), line, col);
@@ -1765,12 +1984,31 @@ impl Compiler {
                 }
             }
             ExprKind::GetMember { object, name } => {
+                if let ExprKind::Ident(oname) = &object.kind {
+                    if oname != "_" {
+                        if let Some(slot) = self.plain_local(oname) {
+                            self.set_pos(object.line, object.col);
+                            let c = self.string_const(name);
+                            self.emit_here(OpCode::GetMemberLocal { slot, name: c });
+                            return Ok(());
+                        }
+                    }
+                }
                 self.compile_expr(object)?;
                 let c = self.string_const(name);
                 self.emit_here(OpCode::GetMember(c));
             }
             ExprKind::GetIndex { object, key } => {
                 self.compile_expr(object)?;
+                if let ExprKind::Ident(kname) = &key.kind {
+                    if kname != "_" {
+                        if let Some(slot) = self.plain_local(kname) {
+                            self.set_pos(key.line, key.col);
+                            self.emit_here(OpCode::GetIndexLocal(slot));
+                            return Ok(());
+                        }
+                    }
+                }
                 self.compile_expr(key)?;
                 self.emit_here(OpCode::GetIndex);
             }
@@ -1890,6 +2128,32 @@ impl Compiler {
                 Ok(())
             }
             _ => {
+                // `expr <op> <number literal>` → fused op with the constant in
+                // the instruction (no `CONST` dispatch).
+                if let ExprKind::Number(n) = &b.kind {
+                    if Self::bin_const_opcode(op, 0).is_some() {
+                        self.compile_expr(a)?;
+                        self.set_pos(b.line, b.col);
+                        let c = self.number_const(*n);
+                        let opc = Self::bin_const_opcode(op, c).expect("supported op");
+                        self.emit_here(opc);
+                        return Ok(());
+                    }
+                }
+                // `local <op> local` → one instruction reading both slots.
+                if let (ExprKind::Ident(an), ExprKind::Ident(bn)) = (&a.kind, &b.kind) {
+                    if an != "_" && bn != "_" {
+                        if let (Some(sa), Some(sb)) =
+                            (self.plain_local(an), self.plain_local(bn))
+                        {
+                            if let Some(opc) = Self::bin_local_opcode(op, sa, sb) {
+                                self.set_pos(b.line, b.col);
+                                self.emit_here(opc);
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
                 self.compile_expr(a)?;
                 self.compile_expr(b)?;
                 let oc = match op {
@@ -2046,15 +2310,13 @@ impl Compiler {
         else_block: Option<&Block>,
     ) -> Result<(), LullError> {
         let mut end_jumps = Vec::new();
-        self.compile_expr(cond)?;
-        let jf = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+        let jf = self.emit_cond_jump(cond)?;
         self.compile_block_scoped(then_block)?;
         end_jumps.push(self.emit_jump());
         let mut next = self.cur().code.len();
         self.patch_jump(jf, next);
         for (c, b) in elifs {
-            self.compile_expr(c)?;
-            let jf2 = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+            let jf2 = self.emit_cond_jump(c)?;
             self.compile_block_scoped(b)?;
             end_jumps.push(self.emit_jump());
             next = self.cur().code.len();
@@ -2087,8 +2349,7 @@ impl Compiler {
 
     fn compile_while(&mut self, cond: &Expr, body: &Block) -> Result<(), LullError> {
         let cond_ip = self.cur().code.len();
-        self.compile_expr(cond)?;
-        let jf = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+        let jf = self.emit_cond_jump(cond)?;
         let depth = self.cur().next_slot;
         let try_depth = self.cur().try_stack.len();
         self.cur_mut().ctrls.push(Ctrl {
@@ -2180,8 +2441,7 @@ impl Compiler {
         self.compile_items(body)?;
         let body_locals = self.cur().scopes[repeat_scope_idx].locals.len() as u16;
         let cond_ip = self.cur().code.len();
-        self.compile_expr(until)?;
-        let jf = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+        let jf = self.emit_cond_jump(until)?;
         for _ in 0..body_locals {
             self.emit_here(OpCode::Pop);
         }
@@ -2238,8 +2498,7 @@ impl Compiler {
         }
         self.declare_local(var, false, false, None, ty);
         let cond_ip = self.cur().code.len();
-        self.compile_expr(cond)?;
-        let jf = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+        let jf = self.emit_cond_jump(cond)?;
         let body_depth = self.cur().next_slot;
         let try_depth = self.cur().try_stack.len();
         self.cur_mut().ctrls.push(Ctrl {

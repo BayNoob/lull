@@ -1,5 +1,6 @@
 //! `lull disasm`: human-readable dump of compiled bytecode.
 
+use crate::ast::BinOp;
 use crate::bytecode::*;
 
 /// Renders a prototype as a textual dump (including nested function/method prototypes).
@@ -98,10 +99,72 @@ fn temp_label(proto: &FunctionProto, tid: u32) -> String {
     }
 }
 
+fn binop_symbol(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Or => "or",
+        BinOp::And => "and",
+        BinOp::Eq => "==",
+        BinOp::Ne => "!=",
+        BinOp::Lt => "<",
+        BinOp::Le => "<=",
+        BinOp::Gt => ">",
+        BinOp::Ge => ">=",
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Mod => "%",
+        BinOp::Pow => "^",
+    }
+}
+
+fn cmp_operand_label(op: &CmpOperand) -> String {
+    match op {
+        CmpOperand::Local(slot) => format!("slot {}", slot),
+        CmpOperand::Number(n) => crate::value::format_number(*n),
+    }
+}
+
 fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
     match op {
         OpCode::Const(i) => const_label(chunk, *i),
         OpCode::GetLocal(s) | OpCode::SetLocal(s) => format!("slot {}", s),
+        OpCode::IncLocal(s) | OpCode::DecLocal(s) | OpCode::GetIndexLocal(s) => {
+            format!("slot {}", s)
+        }
+        OpCode::GetMemberLocal { slot, name } => {
+            let n = chunk.string_const(*name).unwrap_or("?");
+            format!("{} (#{}) on slot {}", n, name, slot)
+        }
+        OpCode::AddConst(i) | OpCode::SubConst(i) | OpCode::MulConst(i)
+        | OpCode::DivConst(i) | OpCode::ModConst(i) | OpCode::LtConst(i)
+        | OpCode::LeConst(i) | OpCode::GtConst(i) | OpCode::GeConst(i) => {
+            format!("right = {}", const_label(chunk, *i))
+        }
+        OpCode::EqConst(i) | OpCode::NeConst(i) => {
+            format!("right = {}", const_label(chunk, *i))
+        }
+        OpCode::AddLocal(a, b)
+        | OpCode::SubLocal(a, b)
+        | OpCode::MulLocal(a, b)
+        | OpCode::DivLocal(a, b)
+        | OpCode::ModLocal(a, b)
+        | OpCode::LtLocal(a, b)
+        | OpCode::LeLocal(a, b)
+        | OpCode::GtLocal(a, b)
+        | OpCode::GeLocal(a, b)
+        | OpCode::EqLocal(a, b)
+        | OpCode::NeLocal(a, b) => format!("slots {} {}", a, b),
+        OpCode::CmpJump(idx) => match chunk.cmp_jumps.get(*idx as usize) {
+            Some(c) => format!(
+                "{} {} {} -> {:04}",
+                cmp_operand_label(&c.lhs),
+                binop_symbol(c.op),
+                cmp_operand_label(&c.rhs),
+                c.target
+            ),
+            None => format!("{} (?)", idx),
+        },
         OpCode::LoopDelay(s) => format!("slot {}", s),
         OpCode::MakeClosure(i) | OpCode::MakeClass(i) => const_label(chunk, *i),
         OpCode::GetUpvalue(i) | OpCode::SetUpvalue(i) => match proto.upvalues.get(*i as usize) {
@@ -133,7 +196,14 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
         | OpCode::JumpIfTrueKeep(t)
         | OpCode::JumpIfNotNil(t)
         | OpCode::IterNext(t)
-        | OpCode::PushTry(t) => format!("-> {:04}", t),
+        | OpCode::PushTry(t)
+        | OpCode::GetIndexJumpIfFalse(t)
+        | OpCode::LtJumpIfFalse(t)
+        | OpCode::LeJumpIfFalse(t)
+        | OpCode::GtJumpIfFalse(t)
+        | OpCode::GeJumpIfFalse(t)
+        | OpCode::EqJumpIfFalse(t)
+        | OpCode::NeJumpIfFalse(t) => format!("-> {:04}", t),
         OpCode::TableSetConst(i) | OpCode::GetMember(i) | OpCode::SetMember(i) => {
             let name = chunk.string_const(*i).unwrap_or("?");
             format!("{} (#{})", name, i)

@@ -4,11 +4,11 @@
 //! `error`, `pairs`, `time` (table), `task` (table).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::error::{ErrorKind, LullError};
+use crate::fxhash::FxHashMap;
 use crate::table::Table;
 use crate::value::{
     type_error, BoundNative, GlobalEnv, MethodKind, NativeCtx, NativeFunction, Value,
@@ -25,8 +25,8 @@ fn arity_err(name: &str, expected: &str, got: usize) -> LullError {
 }
 
 /// Returns all global builtins, callable by name.
-pub fn builtins() -> HashMap<Arc<str>, Arc<NativeFunction>> {
-    let mut map: HashMap<Arc<str>, Arc<NativeFunction>> = HashMap::new();
+pub fn builtins() -> FxHashMap<Arc<str>, Arc<NativeFunction>> {
+    let mut map: FxHashMap<Arc<str>, Arc<NativeFunction>> = FxHashMap::default();
 
     let mut add = |name: &str,
                    func: fn(&mut NativeCtx, &[Value]) -> Result<Value, LullError>| {
@@ -120,7 +120,7 @@ fn builtin_to_string(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
     if args.len() != 1 {
         return Err(arity_err("toString", "exactly 1 argument", args.len()));
     }
-    Ok(Value::from_string(args[0].to_display_string()))
+    Ok(Value::String(args[0].to_display_rc()))
 }
 
 fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
@@ -375,10 +375,10 @@ pub fn call_method(
             Ok(Value::Bool(s.contains(&**needle)))
         }
         MethodKind::NumToString => {
-            let Value::Number(n) = receiver else {
+            let Value::Number(_) = receiver else {
                 return Err(type_error("Number", receiver));
             };
-            Ok(Value::from_string(crate::value::format_number(*n)))
+            Ok(Value::String(receiver.to_display_rc()))
         }
         MethodKind::NumFloor => {
             let Value::Number(n) = receiver else {

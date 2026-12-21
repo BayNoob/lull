@@ -9,11 +9,11 @@
 //! - A `NaN` / `Infinity` key raises `ValueError`; a key that is not String/Number raises `TypeError`.
 
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
 use crate::error::{ErrorKind, LullError};
+use crate::fxhash::FxHashMap;
 use crate::value::Value;
 
 /// Table key: `String` or `Number` (bit pattern).
@@ -83,7 +83,7 @@ fn classify_key(key: &Value) -> Result<KeyClass, LullError> {
 pub struct Table {
     array: Vec<Option<Value>>,
     map: Vec<(TableKey, Value)>,
-    map_index: HashMap<TableKey, usize>,
+    map_index: FxHashMap<TableKey, usize>,
     count: usize,
 }
 

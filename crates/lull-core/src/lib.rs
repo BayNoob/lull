@@ -15,6 +15,7 @@ pub mod compiler;
 pub mod disasm;
 pub mod engine;
 pub mod error;
+pub mod fxhash;
 pub mod host;
 pub mod lexer;
 pub mod parser;

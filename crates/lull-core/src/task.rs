@@ -5,7 +5,7 @@
 //! thread boundaries.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use crate::fxhash::FxHashMap;
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -143,7 +143,7 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
 /// Handles a `task.spawn` / `task.thread` call and returns a ready `Thread`.
 pub struct ThreadResources {
     pub host: Arc<dyn Host>,
-    pub natives: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
+    pub natives: Arc<FxHashMap<Arc<str>, Arc<NativeFunction>>>,
     pub max_steps: Option<u64>,
 }
 

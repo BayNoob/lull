@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
-use crate::ast::TypeTag;
+use crate::ast::{BinOp, TypeTag};
 
 /// Virtual machine instructions.
 ///
 /// `OpCode` is kept small and `Copy`: metadata for declarations lives in
-/// `Chunk::decl_infos` so the dispatch loop can read an instruction by value
-/// without cloning a heap-sized enum.
+/// `Chunk::decl_infos` (and comparison branches in `Chunk::cmp_jumps`) so the
+/// dispatch loop can read an instruction by value without cloning a
+/// heap-sized enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpCode {
     // --- Constants / stack ---
@@ -105,6 +106,51 @@ pub enum OpCode {
     CheckType(TypeTag),
     /// Attempt to assign to a `val` local variable: always raises `MutabilityError`.
     ThrowVal,
+
+    // --- Superinstructions (still fit in 8 bytes; emitted by the compiler) ---
+    /// `x++` on a plain local (`GET_LOCAL; CONST 1; ADD; SET_LOCAL`).
+    IncLocal(u16),
+    /// `x--` on a plain local.
+    DecLocal(u16),
+    /// `local.member` (`GET_LOCAL; GET_MEMBER`).
+    GetMemberLocal { slot: u16, name: u32 },
+    /// `object.(local)` (key read from a plain local instead of `GET_LOCAL`).
+    GetIndexLocal(u16),
+    /// Fused `GET_INDEX; JUMP_IF_FALSE`.
+    GetIndexJumpIfFalse(u32),
+    /// Fused comparison + `JUMP_IF_FALSE` (operands come from the stack).
+    LtJumpIfFalse(u32),
+    LeJumpIfFalse(u32),
+    GtJumpIfFalse(u32),
+    GeJumpIfFalse(u32),
+    EqJumpIfFalse(u32),
+    NeJumpIfFalse(u32),
+    /// Binary op with a Number constant on the right (`CONST n; op`).
+    AddConst(u32),
+    SubConst(u32),
+    MulConst(u32),
+    DivConst(u32),
+    ModConst(u32),
+    LtConst(u32),
+    LeConst(u32),
+    GtConst(u32),
+    GeConst(u32),
+    EqConst(u32),
+    NeConst(u32),
+    /// Binary op with both operands in plain locals (`GET_LOCAL; GET_LOCAL; op`).
+    AddLocal(u16, u16),
+    SubLocal(u16, u16),
+    MulLocal(u16, u16),
+    DivLocal(u16, u16),
+    ModLocal(u16, u16),
+    LtLocal(u16, u16),
+    LeLocal(u16, u16),
+    GtLocal(u16, u16),
+    GeLocal(u16, u16),
+    EqLocal(u16, u16),
+    NeLocal(u16, u16),
+    /// Fused comparison + `JUMP_IF_FALSE`; operand indexes `Chunk::cmp_jumps`.
+    CmpJump(u32),
 }
 
 impl OpCode {
@@ -173,6 +219,40 @@ impl OpCode {
             OpCode::Import => "IMPORT",
             OpCode::CheckType(_) => "CHECK_TYPE",
             OpCode::ThrowVal => "THROW_VAL",
+            OpCode::IncLocal(_) => "INC_LOCAL",
+            OpCode::DecLocal(_) => "DEC_LOCAL",
+            OpCode::GetMemberLocal { .. } => "GET_MEMBER_LOCAL",
+            OpCode::GetIndexLocal(_) => "GET_INDEX_LOCAL",
+            OpCode::GetIndexJumpIfFalse(_) => "GET_INDEX_JIF",
+            OpCode::LtJumpIfFalse(_) => "LT_JIF",
+            OpCode::LeJumpIfFalse(_) => "LE_JIF",
+            OpCode::GtJumpIfFalse(_) => "GT_JIF",
+            OpCode::GeJumpIfFalse(_) => "GE_JIF",
+            OpCode::EqJumpIfFalse(_) => "EQ_JIF",
+            OpCode::NeJumpIfFalse(_) => "NE_JIF",
+            OpCode::AddConst(_) => "ADD_CONST",
+            OpCode::SubConst(_) => "SUB_CONST",
+            OpCode::MulConst(_) => "MUL_CONST",
+            OpCode::DivConst(_) => "DIV_CONST",
+            OpCode::ModConst(_) => "MOD_CONST",
+            OpCode::LtConst(_) => "LT_CONST",
+            OpCode::LeConst(_) => "LE_CONST",
+            OpCode::GtConst(_) => "GT_CONST",
+            OpCode::GeConst(_) => "GE_CONST",
+            OpCode::EqConst(_) => "EQ_CONST",
+            OpCode::NeConst(_) => "NE_CONST",
+            OpCode::AddLocal(_, _) => "ADD_LOCAL",
+            OpCode::SubLocal(_, _) => "SUB_LOCAL",
+            OpCode::MulLocal(_, _) => "MUL_LOCAL",
+            OpCode::DivLocal(_, _) => "DIV_LOCAL",
+            OpCode::ModLocal(_, _) => "MOD_LOCAL",
+            OpCode::LtLocal(_, _) => "LT_LOCAL",
+            OpCode::LeLocal(_, _) => "LE_LOCAL",
+            OpCode::GtLocal(_, _) => "GT_LOCAL",
+            OpCode::GeLocal(_, _) => "GE_LOCAL",
+            OpCode::EqLocal(_, _) => "EQ_LOCAL",
+            OpCode::NeLocal(_, _) => "NE_LOCAL",
+            OpCode::CmpJump(_) => "CMP_JUMP",
         }
     }
 }
@@ -231,6 +311,25 @@ pub struct DeclInfo {
     pub type_tag: Option<TypeTag>,
 }
 
+/// Operand of a fused comparison branch (`OpCode::CmpJump`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CmpOperand {
+    /// Plain local slot (may hold a cell at runtime).
+    Local(u16),
+    /// Numeric literal.
+    Number(f64),
+}
+
+/// Metadata for `OpCode::CmpJump(idx)`.
+#[derive(Debug, Clone, Copy)]
+pub struct CmpJumpInfo {
+    pub op: BinOp,
+    pub lhs: CmpOperand,
+    pub rhs: CmpOperand,
+    /// Absolute opcode index to jump to when the comparison is false.
+    pub target: u32,
+}
+
 /// Code, constants, and line/column table for a single function body.
 #[derive(Debug, Clone, Default)]
 pub struct Chunk {
@@ -240,6 +339,8 @@ pub struct Chunk {
     pub lines: Vec<(u32, u32)>,
     /// Declaration metadata referenced by `OpCode::DeclGlobal(idx)`.
     pub decl_infos: Vec<DeclInfo>,
+    /// Comparison-branch metadata referenced by `OpCode::CmpJump(idx)`.
+    pub cmp_jumps: Vec<CmpJumpInfo>,
 }
 
 impl Chunk {
@@ -329,6 +430,18 @@ pub struct ClassDef {
     pub name: Arc<str>,
     pub fields: Vec<ClassFieldDef>,
     pub methods: Vec<ClassMethodDef>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opcode_stays_eight_bytes_and_copy() {
+        fn assert_copy<T: Copy>() {}
+        assert_copy::<OpCode>();
+        assert_eq!(std::mem::size_of::<OpCode>(), 8);
+    }
 }
 
 /// Compiled function (main program, closure, method, field initializer).

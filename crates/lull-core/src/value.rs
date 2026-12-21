@@ -1,7 +1,6 @@
 //! `lull` runtime values.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,6 +8,7 @@ use std::sync::Arc;
 use crate::ast::TypeTag;
 use crate::bytecode::FunctionProto;
 use crate::error::{ErrorKind, LullError};
+use crate::fxhash::FxHashMap;
 use crate::host::Host;
 use crate::table::Table;
 use crate::task::{ChannelHandle, ThreadHandle};
@@ -134,6 +134,8 @@ pub struct GlobalSlot {
     pub value: Value,
     pub is_val: bool,
     pub type_tag: Option<TypeTag>,
+    /// True when the global has `temp` quota tracking (avoids a second map lookup).
+    pub is_temp: bool,
 }
 
 /// Global `temp` quota.
@@ -145,15 +147,32 @@ pub struct GlobalTemp {
 }
 
 /// Global environment of one module/execution unit (owned by an isolated VM).
+/// Values live in a flat slot vector; `globals` maps names to their slot.
 #[derive(Debug, Default)]
 pub struct GlobalEnv {
-    pub globals: HashMap<Rc<str>, GlobalSlot>,
-    pub global_temps: HashMap<Rc<str>, GlobalTemp>,
+    pub slots: Vec<GlobalSlot>,
+    pub globals: FxHashMap<Rc<str>, usize>,
+    pub global_temps: FxHashMap<Rc<str>, GlobalTemp>,
 }
 
 impl GlobalEnv {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Looks up a global slot by name.
+    #[inline]
+    pub fn get_slot(&self, name: &str) -> Option<&GlobalSlot> {
+        self.globals.get(name).map(|&i| &self.slots[i])
+    }
+
+    /// Mutable slot lookup by name.
+    #[inline]
+    pub fn get_slot_mut(&mut self, name: &str) -> Option<&mut GlobalSlot> {
+        match self.globals.get(name) {
+            Some(&i) => Some(&mut self.slots[i]),
+            None => None,
+        }
     }
 }
 
@@ -207,8 +226,8 @@ pub struct ClassValue {
     pub id: u64,
     pub name: Arc<str>,
     pub fields: Vec<FieldDef>,
-    pub field_index: HashMap<Arc<str>, usize>,
-    pub methods: HashMap<Arc<str>, MethodDef>,
+    pub field_index: FxHashMap<Arc<str>, usize>,
+    pub methods: FxHashMap<Arc<str>, MethodDef>,
 }
 
 impl fmt::Debug for ClassValue {
@@ -321,6 +340,25 @@ impl Value {
         }
     }
 
+    /// Shared text for `toString` / `Number.toString`: builds the `Rc<str>` directly
+    /// (a single allocation for integer numbers, no intermediate `String`).
+    pub fn to_display_rc(&self) -> Rc<str> {
+        match self {
+            Value::Number(n)
+                if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 =>
+            {
+                let mut buf = [0u8; 20];
+                let len = write_int(&mut buf, *n as i64);
+                if let Ok(s) = std::str::from_utf8(&buf[..len]) {
+                    return Rc::from(s);
+                }
+                Rc::from(format_number(*n).as_str())
+            }
+            Value::String(s) => s.clone(),
+            other => Rc::from(other.to_display_string().as_str()),
+        }
+    }
+
     /// Text shown to the user (SPEC §14.1 `print`/`toString`).
     pub fn to_display_string(&self) -> String {
         match self {
@@ -363,17 +401,41 @@ impl Value {
     }
 }
 
+/// Writes an integer (`|n| < 1e15`) in decimal into `buf`, returning the byte length.
+/// The digits are placed at the front of the buffer.
+fn write_int(buf: &mut [u8; 20], n: i64) -> usize {
+    let mut tmp = [0u8; 20];
+    let mut i = tmp.len();
+    let neg = n < 0;
+    let mut m = if neg { (-n) as u64 } else { n as u64 };
+    loop {
+        i -= 1;
+        tmp[i] = b'0' + (m % 10) as u8;
+        m /= 10;
+        if m == 0 {
+            break;
+        }
+    }
+    if neg {
+        i -= 1;
+        tmp[i] = b'-';
+    }
+    let len = tmp.len() - i;
+    buf[..len].copy_from_slice(&tmp[i..]);
+    len
+}
+
 /// Number formatting: integer-valued and `|x| < 1e15` prints without a decimal point (`-0.0` → `0`).
 pub fn format_number(n: f64) -> String {
     if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
-        if n == 0.0 {
-            "0".to_string()
-        } else {
-            format!("{}", n as i64)
+        // Fast integer path: stack buffer instead of `format!`.
+        let mut buf = [0u8; 20];
+        let len = write_int(&mut buf, n as i64);
+        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
+            return s.to_string();
         }
-    } else {
-        format!("{}", n)
     }
+    format!("{}", n)
 }
 
 impl fmt::Debug for Value {
