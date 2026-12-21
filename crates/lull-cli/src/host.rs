@@ -1,6 +1,6 @@
-//! CLI için gerçek `Host` uygulaması: stdout/stdin, dosya sistemi, saat, uyku.
+//! The real `Host` implementation for the CLI: stdout/stdin, filesystem, clock, sleep.
 //!
-//! Tüm OS erişimi burada toplanır; `lull-core` yalnızca `Host` trait'ini görür.
+//! All OS access is collected here; `lull-core` only sees the `Host` trait.
 
 use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +8,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use lull_core::Host;
 
-/// Gerçek dünya köprüsü.
+/// Bridge to the real world.
 pub struct StdHost {
     start: Instant,
 }
@@ -44,14 +44,14 @@ impl Host for StdHost {
         let stdin = std::io::stdin();
         let mut lock = stdin.lock();
         match lock.read_line(&mut line) {
-            Ok(0) => Err("girdi akisi kapandi".to_string()),
+            Ok(0) => Err("input stream closed".to_string()),
             Ok(_) => {
                 while line.ends_with('\n') || line.ends_with('\r') {
                     line.pop();
                 }
                 Ok(line)
             }
-            Err(e) => Err(format!("girdi okunamadi: {}", e)),
+            Err(e) => Err(format!("could not read input: {}", e)),
         }
     }
 
@@ -77,7 +77,7 @@ impl Host for StdHost {
     }
 
     fn load_module(&self, resolved: &str) -> Result<String, String> {
-        std::fs::read_to_string(resolved).map_err(|e| format!("modul okunamadi: {}: {}", resolved, e))
+        std::fs::read_to_string(resolved).map_err(|e| format!("could not read module: {}: {}", resolved, e))
     }
 
     fn clock_secs(&self) -> f64 {
@@ -144,7 +144,7 @@ impl Host for StdHost {
     }
 }
 
-/// Göreli yol parçalarını (`..`, `.`) sadeleştirir (dosya sistemi erişimi yapmaz).
+/// Simplifies relative path segments (`..`, `.`) without touching the filesystem.
 fn normalize(path: &Path) -> String {
     let mut out = PathBuf::new();
     for comp in path.components() {
@@ -170,7 +170,7 @@ struct UtcDateTime {
     second: u32,
 }
 
-/// Unix saniyesinden UTC takvim zamanı (Howard Hinnant algoritması).
+/// UTC calendar time from Unix seconds (Howard Hinnant's algorithm).
 fn civil_from_unix(secs: i64) -> UtcDateTime {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);

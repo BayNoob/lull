@@ -1,4 +1,4 @@
-//! Faz 3 `class` / `Instance` VM testleri.
+//! Phase 3 `class` / `Instance` VM tests.
 
 mod common;
 
@@ -8,28 +8,28 @@ use lull_core::error::ErrorKind;
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
         err.kind, kind,
-        "beklenen {:?}, bulunan: {} (kaynak: {:?})",
+        "expected {:?}, found: {} (source: {:?})",
         kind, err, src
     );
 }
 
-const OYUNCU: &str = r#"
-var Oyuncu = class {
-    public var ad: String = "Isimsiz"
-    private var can: Number = 100
+const PLAYER: &str = r#"
+var Player = class {
+    public var name: String = "Anonymous"
+    private var health: Number = 100
 
-    public function init(ad: String, can: Number) {
-        self.ad = ad
-        self.can = can
+    public function init(name: String, health: Number) {
+        self.name = name
+        self.health = health
     }
 
-    public function hasarAl(m: Number) {
-        self.can = self.can - m
-        if self.can < 0 { self.can = 0 }
+    public function takeDamage(m: Number) {
+        self.health = self.health - m
+        if self.health < 0 { self.health = 0 }
     }
 
-    public function canOku(): Number {
-        return self.can
+    public function getHealth(): Number {
+        return self.health
     }
 }
 "#;
@@ -37,8 +37,8 @@ var Oyuncu = class {
 #[test]
 fn class_basic_construction_init_and_methods() {
     let src = format!(
-        "{}\nvar p = Oyuncu(\"Ali\", 100)\np.hasarAl(30)\nreturn p.ad + \":\" + toString(p.canOku())",
-        OYUNCU
+        "{}\nvar p = Player(\"Ali\", 100)\np.takeDamage(30)\nreturn p.name + \":\" + toString(p.getHealth())",
+        PLAYER
     );
     let (v, _) = run_ok(&src);
     assert_eq!(v.to_display_string(), "Ali:70");
@@ -47,12 +47,12 @@ fn class_basic_construction_init_and_methods() {
 #[test]
 fn class_field_defaults_used_when_no_init() {
     let src = "\
-var Kutu = class {
-    public var deger: Number = 7
-    public function oku(): Number { return self.deger }
+var Box = class {
+    public var value: Number = 7
+    public function read(): Number { return self.value }
 }
-var k = Kutu()
-return k.deger + k.oku()";
+var k = Box()
+return k.value + k.read()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "14");
 }
@@ -60,15 +60,15 @@ return k.deger + k.oku()";
 #[test]
 fn class_instances_have_independent_fields() {
     let src = "\
-var Sayac = class {
+var Counter = class {
     public var n: Number = 0
-    public function artir() { self.n = self.n + 1 }
+    public function increment() { self.n = self.n + 1 }
 }
-var a = Sayac()
-var b = Sayac()
-a.artir()
-a.artir()
-b.artir()
+var a = Counter()
+var b = Counter()
+a.increment()
+a.increment()
+b.increment()
 return toString(a.n) + \":\" + toString(b.n)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "2:1");
@@ -86,9 +86,9 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
-    // init'e açık nil verilirse tipli alana atama TypeError üretir (varsayılan
-    // değer yalnızca argüman hiç verilmediğinde kullanılır).
+return \"missing\"";
+    // Passing an explicit nil to init causes a TypeError when assigning to the typed field
+    // (the default value is only used when the argument is omitted entirely).
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "TypeError");
 }
@@ -96,8 +96,8 @@ return \"yok\"";
 #[test]
 fn class_private_field_outside_is_access_error_catchable() {
     let src = format!(
-        "{}\nvar p = Oyuncu(\"A\", 10)\ntry {{ var x = p.can }} catch e {{ return e.kind }}\nreturn \"yok\"",
-        OYUNCU
+        "{}\nvar p = Player(\"A\", 10)\ntry {{ var x = p.health }} catch e {{ return e.kind }}\nreturn \"missing\"",
+        PLAYER
     );
     let (v, _) = run_ok(&src);
     assert_eq!(v.to_display_string(), "AccessError");
@@ -106,8 +106,8 @@ fn class_private_field_outside_is_access_error_catchable() {
 #[test]
 fn class_private_field_write_outside_is_access_error() {
     let src = format!(
-        "{}\nvar p = Oyuncu(\"A\", 10)\ntry {{ p.can = 5 }} catch e {{ return e.kind }}\nreturn \"yok\"",
-        OYUNCU
+        "{}\nvar p = Player(\"A\", 10)\ntry {{ p.health = 5 }} catch e {{ return e.kind }}\nreturn \"missing\"",
+        PLAYER
     );
     let (v, _) = run_ok(&src);
     assert_eq!(v.to_display_string(), "AccessError");
@@ -116,18 +116,18 @@ fn class_private_field_write_outside_is_access_error() {
 #[test]
 fn class_private_method_outside_is_access_error() {
     let src = "\
-var Gizli = class {
-    private function sir() { return 42 }
-    public function acik() { return self.sir() }
+var Secret = class {
+    private function hidden() { return 42 }
+    public function reveal() { return self.hidden() }
 }
-var g = Gizli()
-var ic = g.acik()
+var g = Secret()
+var inner = g.reveal()
 try {
-    var dis = g.sir
+    var outer = g.hidden
 } catch e {
-    return toString(ic) + \":\" + e.kind
+    return toString(inner) + \":\" + e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "42:AccessError");
 }
@@ -136,11 +136,11 @@ return \"yok\"";
 fn class_method_calling_other_method_via_self() {
     let src = "\
 var H = class {
-    public function bir(): Number { return 5 }
-    public function iki(): Number { return self.bir() * 2 }
+    public function one(): Number { return 5 }
+    public function two(): Number { return self.one() * 2 }
 }
 var h = H()
-return h.iki()";
+return h.two()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "10");
 }
@@ -148,18 +148,18 @@ return h.iki()";
 #[test]
 fn class_val_field_write_is_mutability_error_catchable() {
     let src = "\
-var Sabit = class {
+var Fixed = class {
     public val x: Number = 3
     public var y: Number = 4
 }
-var s = Sabit()
+var s = Fixed()
 s.y = 8
 try {
     s.x = 9
 } catch e {
     return toString(s.x) + \":\" + toString(s.y) + \":\" + e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "3:8:MutabilityError");
 }
@@ -168,16 +168,16 @@ return \"yok\"";
 fn class_typed_field_wrong_assignment_is_type_error() {
     let src = "\
 var T = class {
-    public var ad: String = \"a\"
+    public var name: String = \"a\"
 }
 var t = T()
-t.ad = \"b\"
+t.name = \"b\"
 try {
-    t.ad = 5
+    t.name = 5
 } catch e {
-    return t.ad + \":\" + e.kind
+    return t.name + \":\" + e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "b:TypeError");
 }
@@ -186,7 +186,7 @@ return \"yok\"";
 fn class_typed_field_wrong_initializer_is_type_error() {
     let src = "\
 var T = class {
-    public var ad: String = 5
+    public var name: String = 5
 }
 var t = T()";
     let e = run_err(src);
@@ -196,16 +196,16 @@ var t = T()";
 #[test]
 fn class_method_reference_bound_to_receiver() {
     let src = "\
-var Sayac = class {
+var Counter = class {
     public var n: Number = 10
-    public function ekle(x: Number): Number {
+    public function add(x: Number): Number {
         self.n = self.n + x
         return self.n
     }
 }
-var a = Sayac()
-var b = Sayac()
-var m = a.ekle
+var a = Counter()
+var b = Counter()
+var m = a.add
 var r1 = m(5)
 var r2 = m(2)
 return toString(r1) + \":\" + toString(r2) + \":\" + toString(a.n) + \":\" + toString(b.n)";
@@ -218,11 +218,11 @@ fn class_method_passed_as_argument() {
     let src = "\
 var C = class {
     public var k: Number = 3
-    public function carp(x: Number): Number { return self.k * x }
+    public function multiply(x: Number): Number { return self.k * x }
 }
-function uygula(f, x) { return f(x) }
+function apply(f, x) { return f(x) }
 var c = C()
-return uygula(c.carp, 9)";
+return apply(c.multiply, 9)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "27");
 }
@@ -247,11 +247,11 @@ var C = class {
 }
 var c = C()
 try {
-    var y = c.yok
+    var y = c.missing
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "RuntimeError");
 }
@@ -269,8 +269,8 @@ var c = C(5)";
 
 #[test]
 fn class_init_arity_mismatch_is_runtime_error() {
-    // SPEC init argüman sayısı için hata türünü sabitlemez; VM ctor çağrısında
-    // `init` arity uyuşmazlığını RuntimeError olarak raporlar.
+    // SPEC does not fix the error kind for init argument count; the VM reports
+    // `init` arity mismatch as a RuntimeError on ctor call.
     let src = "\
 var C = class {
     public var x: Number = 0
@@ -279,7 +279,7 @@ var C = class {
 var c = C(1)";
     let e = run_err(src);
     assert_kind(&e, ErrorKind::RuntimeError, src);
-    assert!(e.message.contains("init"), "mesaj: {}", e.message);
+    assert!(e.message.contains("init"), "message: {}", e.message);
 }
 
 #[test]
@@ -292,7 +292,7 @@ var P = class {
 }
 var p = P()
 return toString(p.a) + \":\" + toString(p.b)";
-    // a=2, b=3 (alan sirasi), init sonrasi b=30
+    // a=2, b=3 (field order), after init b=30
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "2:30");
 }
@@ -300,13 +300,13 @@ return toString(p.a) + \":\" + toString(p.b)";
 #[test]
 fn class_method_accesses_outer_captured_local() {
     let src = "\
-var carpan = 4
+var factor = 4
 var C = class {
     public var x: Number = 5
-    public function carp(): Number { return self.x * carpan }
+    public function multiply(): Number { return self.x * factor }
 }
 var c = C()
-return c.carp()";
+return c.multiply()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "20");
 }
@@ -323,7 +323,7 @@ try {
 } catch e {
     return toString(b.x) + \":\" + e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "1:TempExpiredError");
 }
@@ -333,16 +333,16 @@ fn class_instance_in_table_and_closure_no_stack_leak() {
     let src = "\
 var C = class {
     public var n: Number = 0
-    public function artir(): Number { self.n = self.n + 1; return self.n }
+    public function increment(): Number { self.n = self.n + 1; return self.n }
 }
-var liste = [C(), C(), C()]
-var toplam = 0
-for k, v in pairs(liste) {
-    toplam = toplam + v.artir()
+var list = [C(), C(), C()]
+var total = 0
+for k, v in pairs(list) {
+    total = total + v.increment()
 }
-var f = { return liste.(0).artir() }
-return toplam + f()";
-    // her instance 1 kez artir -> 3; sonra liste[0] tekrar -> 2 toplam 5
+var f = { return list.(0).increment() }
+return total + f()";
+    // Each instance increments once -> 3; then list[0] again -> 2, total 5
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "5");
 }

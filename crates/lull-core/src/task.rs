@@ -1,8 +1,8 @@
-//! `task` çalışma zamanı: kanal (`Channel`) ve izole VM thread'leri (`Thread`).
+//! `task` runtime: channels (`Channel`) and isolated VM threads (`Thread`).
 //!
-//! Global kilit yoktur: her thread kendi VM'ini ve kendi `Rc<RefCell<...>>`
-//! değerlerini kullanır. Thread sınırını yalnızca `SendableValue` (derin kopya)
-//! ve `Channel` handle'ları (`Arc`) geçer.
+//! There is no global lock: each thread uses its own VM and its own `Rc<RefCell<...>>`
+//! values. Only `SendableValue` (deep copies) and `Channel` handles (`Arc`) cross
+//! thread boundaries.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -23,7 +23,7 @@ use crate::value::{Closure, GlobalEnv, NativeFunction, Value};
 // SendableValue
 // ----------------------------------------------------------------------
 
-/// Thread sınırından güvenli biçimde geçebilen değer kopyası.
+/// A value copy that can safely cross a thread boundary.
 #[derive(Clone)]
 pub enum SendableValue {
     Nil,
@@ -35,7 +35,7 @@ pub enum SendableValue {
     Closure(SendableClosure),
 }
 
-/// Thread'e aktarılan closure: prototip paylaşılır, upvalue değerleri kopyalanır.
+/// Closure transferred to a thread: the prototype is shared, upvalue values are copied.
 #[derive(Clone)]
 pub struct SendableClosure {
     pub proto: Arc<FunctionProto>,
@@ -43,14 +43,14 @@ pub struct SendableClosure {
 }
 
 impl SendableClosure {
-    /// Kopyayı hedef VM'in değer dünyasına closure olarak dönüştürür.
+    /// Converts the copy into a closure in the target VM's value world.
     pub fn to_value(&self, env: &Rc<RefCell<GlobalEnv>>) -> Result<Value, LullError> {
         SendableValue::Closure(self.clone()).to_value(env)
     }
 }
 
 impl SendableValue {
-    /// Bu kopyayı hedef VM'in değer dünyasına dönüştürür.
+    /// Converts this copy into the target VM's value world.
     pub fn to_value(&self, env: &Rc<RefCell<GlobalEnv>>) -> Result<Value, LullError> {
         match self {
             SendableValue::Nil => Ok(Value::Nil),
@@ -82,7 +82,7 @@ impl SendableValue {
     }
 }
 
-/// `Value`'yu thread sınırı için derin kopyalar. Tablo döngüsü `RuntimeError` üretir.
+/// Deep-copies a `Value` for crossing a thread boundary. A table cycle raises `RuntimeError`.
 pub fn to_sendable(value: &Value) -> Result<SendableValue, LullError> {
     let mut stack: Vec<usize> = Vec::new();
     value_to_sendable(value, &mut stack)
@@ -95,7 +95,7 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
         Value::Number(n) => Ok(SendableValue::Number(*n)),
         Value::String(s) => Ok(SendableValue::String(s.to_string())),
         Value::Cell(cell) => {
-            // Upvalue hücresi: içindeki değer kopyalanır.
+            // Upvalue cell: the value inside is copied.
             let inner = cell.borrow();
             value_to_sendable(&inner, stack)
         }
@@ -104,7 +104,7 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
             if stack.contains(&key) {
                 return Err(LullError::new(
                     ErrorKind::RuntimeError,
-                    "döngüsel tablo thread sinirindan gecirilemez",
+                    "cyclic table cannot cross a thread boundary",
                 ));
             }
             stack.push(key);
@@ -133,14 +133,14 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
         other => Err(LullError::new(
             ErrorKind::RuntimeError,
             format!(
-                "{} degeri thread sinirindan gecirilemez",
+                "{} value cannot cross a thread boundary",
                 other.type_name()
             ),
         )),
     }
 }
 
-/// `task.spawn` / `task.thread` çağrısını işleyip hazır ("ready") bir `Thread` döndürür.
+/// Handles a `task.spawn` / `task.thread` call and returns a ready `Thread`.
 pub struct ThreadResources {
     pub host: Arc<dyn Host>,
     pub natives: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
@@ -156,7 +156,7 @@ pub fn create_thread(
         return Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "task fonksiyonu bir lull fonksiyonu bekler, bulunan: {}",
+                "task function expects a lull function, found: {}",
                 callee.type_name()
             ),
         ));
@@ -190,7 +190,7 @@ pub struct ChannelShared {
     rx: Mutex<Receiver<SendableValue>>,
 }
 
-/// Kanal handle'ı (`Value::Channel` içinde `Rc`, `SendableValue` içinde `Arc`).
+/// Channel handle (`Rc` inside `Value::Channel`, `Arc` inside `SendableValue`).
 pub struct ChannelHandle {
     shared: Arc<ChannelShared>,
 }
@@ -201,7 +201,7 @@ impl std::fmt::Debug for ChannelHandle {
     }
 }
 
-/// Yeni kanal oluşturur.
+/// Creates a new channel.
 pub fn new_channel() -> Value {
     let (tx, rx) = mpsc::channel();
     Value::Channel(Rc::new(ChannelHandle {
@@ -212,32 +212,32 @@ pub fn new_channel() -> Value {
     }))
 }
 
-/// Kanal değerine gönderim (değer derin kopyalanır).
+/// Sends to a channel value (the value is deep-copied).
 pub fn channel_send(handle: &ChannelHandle, value: &Value) -> Result<(), LullError> {
     let s = to_sendable(value)?;
     let tx = handle
         .shared
         .tx
         .lock()
-        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "kanal kilidi bozuk"))?;
+        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "channel lock poisoned"))?;
     tx.send(s)
-        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "kanal kapali"))
+        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "channel closed"))
 }
 
-/// Kanal değerini bloklayarak alır.
+/// Blocks and receives a channel value.
 pub fn channel_recv(handle: &ChannelHandle, env: &Rc<RefCell<GlobalEnv>>) -> Result<Value, LullError> {
     let rx = handle
         .shared
         .rx
         .lock()
-        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "kanal kilidi bozuk"))?;
+        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "channel lock poisoned"))?;
     match rx.recv() {
         Ok(s) => s.to_value(env),
         Err(_) => Ok(Value::Nil),
     }
 }
 
-/// Kanalda bekleyen değer varsa alır, yoksa `nil`.
+/// Receives the value waiting in the channel, or `nil` if none.
 pub fn channel_try_recv(
     handle: &ChannelHandle,
     env: &Rc<RefCell<GlobalEnv>>,
@@ -246,7 +246,7 @@ pub fn channel_try_recv(
         .shared
         .rx
         .lock()
-        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "kanal kilidi bozuk"))?;
+        .map_err(|_| LullError::new(ErrorKind::RuntimeError, "channel lock poisoned"))?;
     match rx.try_recv() {
         Ok(s) => s.to_value(env),
         Err(_) => Ok(Value::Nil),
@@ -263,7 +263,7 @@ struct Job {
 }
 
 enum ThreadState {
-    /// Henüz başlatılmadı; iş burada saklanır.
+    /// Not started yet; the job is stored here.
     Ready(Option<Job>),
     Running,
     Done,
@@ -278,7 +278,7 @@ struct ThreadShared {
     res: ThreadResources,
 }
 
-/// Thread handle'ı (`Value::Thread`).
+/// Thread handle (`Value::Thread`).
 pub struct ThreadHandle {
     shared: Arc<ThreadShared>,
 }
@@ -312,7 +312,7 @@ impl ThreadHandle {
         }
     }
 
-    /// Yalnızca `ready` durumunda çalışır; aksi halde `RuntimeError`.
+    /// Starts only in the `ready` state; otherwise raises `RuntimeError`.
     pub fn start(&self) -> Result<(), LullError> {
         let job = {
             let mut st = self.shared.state.lock().unwrap();
@@ -325,19 +325,19 @@ impl ThreadHandle {
                 ThreadState::Running => {
                     return Err(LullError::new(
                         ErrorKind::RuntimeError,
-                        "thread zaten calisiyor",
+                        "thread is already running",
                     ))
                 }
                 ThreadState::Done => {
                     return Err(LullError::new(
                         ErrorKind::RuntimeError,
-                        "thread zaten tamamlandi",
+                        "thread has already finished",
                     ))
                 }
                 ThreadState::Cancelled => {
                     return Err(LullError::new(
                         ErrorKind::RuntimeError,
-                        "thread iptal edilmis",
+                        "thread was cancelled",
                     ))
                 }
             }
@@ -345,7 +345,7 @@ impl ThreadHandle {
         let Some(job) = job else {
             return Err(LullError::new(
                 ErrorKind::RuntimeError,
-                "thread isi bulunamadi",
+                "thread job not found",
             ));
         };
         let shared = self.shared.clone();
@@ -356,8 +356,8 @@ impl ThreadHandle {
         Ok(())
     }
 
-    /// Thread'i bekler. `ready` iken `RuntimeError`; `done` ise yakalanmamış
-    /// hatayı (varsa) iletir; `cancelled` ise `nil`.
+    /// Waits for the thread. While `ready` raises `RuntimeError`; when `done` it
+    /// propagates any uncaught error; when `cancelled` it returns `nil`.
     pub fn join(&self) -> Result<Value, LullError> {
         loop {
             let (ready, running, handle) = {
@@ -374,7 +374,7 @@ impl ThreadHandle {
             if ready {
                 return Err(LullError::new(
                     ErrorKind::RuntimeError,
-                    "baslatilmamis thread join edilemez",
+                    "cannot join a thread that has not been started",
                 ));
             }
             if running {
@@ -402,8 +402,8 @@ impl ThreadHandle {
         }
     }
 
-    /// Kooperatif iptal: `ready` ise doğrudan `cancelled`; `running` ise bayrak
-    /// kaldırılır; `done`/`cancelled` ise no-op.
+    /// Cooperative cancellation: if `ready` it becomes `cancelled` immediately; if
+    /// `running` the flag is raised; if `done`/`cancelled` it is a no-op.
     pub fn cancel(&self) -> Result<Value, LullError> {
         let mut st = self.shared.state.lock().unwrap();
         match &mut *st {
@@ -448,7 +448,7 @@ fn run_job(shared: Arc<ThreadShared>, job: Job) {
             false,
             Err(LullError::new(
                 ErrorKind::RuntimeError,
-                "thread beklenmeyen sekilde sonlandi (panic)",
+                "thread terminated unexpectedly (panic)",
             )),
         ),
     };

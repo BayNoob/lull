@@ -1,247 +1,247 @@
-# `lull` Programlama Dili Şartnamesi (v0.1 — Rust Bytecode VM)
+# `lull` Programming Language Specification (v0.1 — Rust Bytecode VM)
 
-- **Dil / Uzantı:** `lull` / `.lull`
+- **Language / Extension:** `lull` / `.lull`
 - **Slogan:** *Quiet syntax. Zero noise.*
-- **CLI:** `lull run <dosya.lull>`, `lull check <dosya.lull>`, `lull repl`, `lull disasm <dosya.lull>`
-- **Çalışma Mimarisi:** Cargo Workspace — `crates/lull-core` (gömülebilir kütüphane + Bytecode VM) ve `crates/lull-cli` (standalone CLI + `StdHost`).
+- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull repl`, `lull disasm <file.lull>`
+- **Runtime Architecture:** Cargo Workspace — `crates/lull-core` (embeddable library + bytecode VM) and `crates/lull-cli` (standalone CLI + `StdHost`).
 
 ---
 
-## 1. Mimari Hedefler (Hız + Gömülebilirlik + Rust Uyumu)
-- **Doğrudan Bytecode VM:** Kaynak kod `Lexer -> Parser -> AST -> Bytecode Compiler -> Stack VM` hattında çalışır (tree-walking interpreter kurulmaz).
-- **Sabit Yerel Slotlar:** Yerel değişkenler derleme anında stack indeksine (`LOAD_LOCAL idx`, `STORE_LOCAL idx`) çevrilir; sıcak döngülerde `HashMap` araması yapılmaz.
-- **Sıfır Maliyetli Normal Değişkenler:** `temp(read, write)` yalnızca `temp` ile tanımlanan slotlarda özel opcode (`LOAD_TEMP` / `STORE_TEMP`) kullanır; normal `var`/`val` değişkenlerde sayaç yükü yoktur.
-- **Çift Depolamalı Birleşik `Table`:** 0 tabanlı ardışık negatif olmayan tam sayı key'ler (`0, 1, 2...`) düz `Vec<Value>` dizisinde, diğer tüm key'ler (string, negatif, float, seyrek sayı) ayrı bir haritada tutulur.
-- **`Host` Trait İzolasyonu:** `lull-core` doğrudan stdio, dosya sistemi, saat veya OS sleep ile konuşmaz. Tüm dış etkileşim `Send + Sync + 'static` olan `Host` trait'i üzerinden sağlanır (`StdHost` CLI'de, `SandboxHost` gömülü kullanımda).
-- **Native Interop:** `Engine::register_native` ve makro tabanlı `Engine::register_fn` (0..=4 parametre) ile Rust fonksiyonları `.lull` içinden doğrudan çağrılabilir.
-- **Fuel / Sandbox Desteği:** VM opsiyonel bir adım sayacı (`max_steps`) ve `Host` sınırı destekleyebilecek yapıda kurulur.
+## 1. Architectural Goals (Speed + Embeddability + Rust Fit)
+- **Direct Bytecode VM:** Source code runs through the `Lexer -> Parser -> AST -> Bytecode Compiler -> Stack VM` pipeline (no tree-walking interpreter is built).
+- **Fixed Local Slots:** Local variables are resolved at compile time to stack indices (`LOAD_LOCAL idx`, `STORE_LOCAL idx`); hot loops never do `HashMap` lookups.
+- **Zero-Cost Normal Variables:** `temp(read, write)` uses special opcodes (`LOAD_TEMP` / `STORE_TEMP`) only for slots declared with `temp`; normal `var`/`val` variables carry no counter overhead.
+- **Dual-Storage Unified `Table`:** 0-based contiguous non-negative integer keys (`0, 1, 2...`) live in a plain `Vec<Value>` array, while all other keys (strings, negative numbers, floats, sparse numbers) live in a separate map.
+- **`Host` Trait Isolation:** `lull-core` never talks directly to stdio, the filesystem, the clock, or OS sleep. All external interaction goes through the `Host` trait, which is `Send + Sync + 'static` (`StdHost` in the CLI, `SandboxHost` in embedded use).
+- **Native Interop:** With `Engine::register_native` and the macro-based `Engine::register_fn` (0..=4 parameters), Rust functions can be called directly from `.lull`.
+- **Fuel / Sandbox Support:** The VM is built so it can support an optional step counter (`max_steps`) and a `Host` boundary.
 
 ---
 
-## 2. Lexer ve Yorum Satırları
-- Noktalı virgül (`;`) opsiyoneldir; ifadeler satır sonuyla ayrılır.
-- Tek satır yorum: `#` karakterinden satır sonuna kadar.
-- Çok satır yorum: `#[[` ile `]]` arası. `#` hemen ardından `[[` geliyorsa blok yorum, aksi halde tek satır yorumdur.
-- Sayı + nokta kuralı: `42.toString()` dizisi `Number(42)`, `Dot`, `Ident("toString")` olarak tokenize edilir.
-- Aynı satır çağrı kuralı: `(` yalnızca önceki ifadeyle **aynı satırdaysa** fonksiyon çağrısı sayılır (`var a = b\n(c)` çağrı olarak birleşmez).
-- String literalleri: UTF-8, çift tırnak `"..."`, kaçışlar: `\n`, `\t`, `\r`, `\"`, `\\`.
+## 2. Lexer and Comments
+- Semicolons (`;`) are optional; statements are separated by newlines.
+- Single-line comment: from `#` to the end of the line.
+- Multi-line comment: between `#[[` and `]]`. If `[[` immediately follows `#`, it is a block comment; otherwise it is a single-line comment.
+- Number + dot rule: `42.toString()` is tokenized as `Number(42)`, `Dot`, `Ident("toString")`.
+- Same-line call rule: `(` counts as a function call only when it is **on the same line** as the previous expression (`var a = b\n(c)` does not combine into a call).
+- String literals: UTF-8, double quotes `"..."`, escapes: `\n`, `\t`, `\r`, `\"`, `\\`.
 
 ---
 
-## 3. Veri Tipleri ve Opsiyonel Tip Kontrolü
-Değerler dinamiktir; tip yazmak zorunlu değildir (`not forced`). Tip belirtilirse atama, parametre ve `return` anında runtime kontrolü yapılır; uyuşmazlık `TypeError` üretir.
+## 3. Data Types and Optional Type Checking
+Values are dynamic; writing a type is not mandatory (`not forced`). If a type is specified, it is checked at runtime on assignment, parameter passing and `return`; a mismatch raises `TypeError`.
 
-- `Number` (`f64`; tam sayı değerli ise çıktı verirken `.0` olmadan yazdırılır)
+- `Number` (`f64`; when it has an integer value it is printed without `.0`)
 - `String`, `Boolean` (`true`, `false`), `nil`
-- `Table` (tek tip birleşik dizi + harita)
-- `Function` (closure / native fonksiyon)
+- `Table` (single-type unified array + map)
+- `Function` (closure / native function)
 - `Class`, `Instance`
 - `Thread`, `Channel`
-- `Any` (belirtilmemiş tiple eşdeğer)
+- `Any` (equivalent to no type specified)
 
-`typeof(x)` yukarıdaki tip adını `String` olarak döndürür.
+`typeof(x)` returns the type name above as a `String`.
 
 ---
 
-## 4. Değişkenler, Görünürlük ve Tip Sözdizimi
-Tip `:` işareti **değişken/parametre adının hemen yanında, `=` öncesinde** yer alır:
+## 4. Variables, Visibility and Type Syntax
+The type marker `:` sits **immediately after the variable/parameter name and before `=`**:
 
 ```lull
 var x: String = "z"
 val y: Number = 0
-var sade = 42
+var plain = 42
 ```
 
-- `var`: değiştirilebilir. `val`: sabit (yeniden atama `MutabilityError` üretir).
-- Varsayılan kapsam: `local`.
-- Dosya ve fonksiyon kapsamında alias'lar: `local` ≡ `private`, `global` ≡ `public`.
-- `class { ... }` gövdesinde: `public` / `private` **üye erişim belirtecidir** (`local` / `global` üye için `SyntaxError`).
-- İç kapsamda aynı isimle yeni `var`/`val` tanımlamak dıştakini gölgeler (shadowing).
+- `var`: mutable. `val`: constant (reassignment raises `MutabilityError`).
+- Default scope: `local`.
+- Aliases at file and function scope: `local` ≡ `private`, `global` ≡ `public`.
+- Inside a `class { ... }` body: `public` / `private` are **member visibility modifiers** (`local` / `global` on a member is a `SyntaxError`).
+- Declaring a new `var`/`val` with the same name in an inner scope shadows the outer one.
 
 ---
 
-## 5. `temp(okuma, yazma)` — Değiştirilebilir Erişim Kotası
+## 5. `temp(read, write)` — Mutable Access Quota
 ```lull
-temp(4, 8) public var anahtar: String = "ABC"
-temp(2, 0) val token: String = "TEK"
-temp(3, _) var sayac: Number = 0       # sınırsız yazma
-temp(_, 2) var sadeceYaz: String = "A" # sınırsız okuma
+temp(4, 8) public var key: String = "ABC"
+temp(2, 0) val token: String = "ONCE"
+temp(3, _) var counter: Number = 0     # unlimited writes
+temp(_, 2) var writeOnly: String = "A" # unlimited reads
 ```
 
-- 1. sayı (`read`): okuma veya (fonksiyon/sınıf ise) çağırma hakkı.
-- 2. sayı (`write`): yeniden atama hakkı (`val` için `0` olmalıdır).
-- Bileşik atama (`x += 1`) ve `x++`/`x--` işlemleri 1 `read` + 1 `write` tüketir.
-- Hak `0` iken okuma/yazma yapılırsa **`TempExpiredError`** fırlatılır (`try/catch` ile yakalanabilir).
-- Özel yardımcılar (compiler özel formu; **hak tüketmez**, doğrudan değişken identifier'ı alır):
-  - `temp.left(x)` -> `[read = r, write = w]` (sınırsız için `nil`)
-  - `temp.set(x, r, w)` -> hakları baştan ayarlar (tükenmiş değişkeni canlandırabilir)
-  - `temp.add(x, dr, dw)` -> kalan hakka ekler/çıkarır (alt sınır `0`)
-  - `temp.lock(x)` -> kalan hakları `(0, 0)` yapar
-- `temp` olmayan değişkende veya literal/ifadede `temp.*` kullanmak `TempError` üretir.
+- 1st number (`read`): allowance for reading or (for a function/class) calling.
+- 2nd number (`write`): allowance for reassignment (must be `0` for `val`).
+- Compound assignment (`x += 1`) and `x++`/`x--` consume 1 `read` + 1 `write`.
+- Reading/writing when the allowance is `0` raises **`TempExpiredError`** (catchable with `try/catch`).
+- Special helpers (compiler special forms; **they do not consume allowance** and take a variable identifier directly):
+  - `temp.left(x)` -> `[read = r, write = w]` (`nil` for unlimited)
+  - `temp.set(x, r, w)` -> resets the allowances (can revive an exhausted variable)
+  - `temp.add(x, dr, dw)` -> adds/subtracts from the remaining allowance (lower bound `0`)
+  - `temp.lock(x)` -> sets the remaining allowances to `(0, 0)`
+- Using `temp.*` on a non-`temp` variable or on a literal/expression raises `TempError`.
 
 ---
 
-## 6. Birleşik `Table` ve Nokta Erişimi
-- **Oluşturma yalnızca `[...]`** (`{...}` asla table değildir).
-- **Erişim yalnızca `.`** (`liste[0]` **yasaktır**, `SyntaxError`).
-- İçeride key ataması **`=`** iledir (`:` yalnızca tip ve ternary içindir).
-- Pozisyonel elemanlar 0 tabanlıdır. `0` (`Number`) ve `"0"` (`String`) **ayrı key'lerdir**.
+## 6. Unified `Table` and Dot Access
+- **Creation only with `[...]`** (`{...}` is never a table).
+- **Access only with `.`** (`list[0]` is **forbidden**, `SyntaxError`).
+- Key assignment inside uses **`=`** (`:` is only for types and the ternary operator).
+- Positional elements are 0-based. `0` (`Number`) and `"0"` (`String`) are **separate keys**.
 
 ```lull
-var veri = [
+var data = [
     "a",                       # 0 (Number)
     "b",                       # 1 (Number)
-    ad = "lull",               # "ad" (String — boşluksuzsa tırnak opsiyonel)
-    "oyun adi" = "Lull Game",  # "oyun adi" (String — boşluk varsa tırnak şart)
-    "0" = "str sifir",         # "0" (String)
-    (-1) = "eksi",             # -1 (Number)
-    (dinamikKey) = "deger"     # ifade/değişken key için () şart
+    name = "lull",             # "name" (String — quotes optional when there are no spaces)
+    "game name" = "Lull Game", # "game name" (String — quotes required when there are spaces)
+    "0" = "str zero",          # "0" (String)
+    (-1) = "minus",            # -1 (Number)
+    (dynamicKey) = "value"     # () required for an expression/variable key
 ]
 
-print(veri.ad)                 # boşluksuz string key () opsiyonel
-print(veri.("ad"))             # parantezli de geçerli
-print(veri.("oyun adi"))       # boşluklu string key
-print(veri.(0))                # sayı key için () ZORUNLU
-print(veri.("0"))              # "str sifir"
-print(veri.(dinamikKey))       # değişken değeriyle erişim
-veri.(1) = "B"
-veri.ad = "lull 0.1"
+print(data.name)               # string key without spaces: () optional
+print(data.("name"))           # parenthesized form is also valid
+print(data.("game name"))      # string key with spaces
+print(data.(0))                # () is MANDATORY for a number key
+print(data.("0"))              # "str zero"
+print(data.(dynamicKey))       # access via a variable value
+data.(1) = "B"
+data.name = "lull 0.1"
 ```
 
-- **Yasak:** `veri.0` -> **`SyntaxError`** (sayılarda parantez zorunlu).
-- **Metot önceliği:** `veri.len()` built-in metoda gider; raw key her durumda `veri.("len")` ile okunur.
+- **Forbidden:** `data.0` -> **`SyntaxError`** (parentheses are mandatory for numbers).
+- **Method precedence:** `data.len()` goes to the built-in method; the raw key is always read with `data.("len")`.
 
 ---
 
-## 7. Operatörler ve Öncelik (Düşükten Yükseğe)
-1. Atama (statement): `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=` ve güncelleme: `x++`, `x--` (statement veya `for` adım ifadesi)
-2. Ternary (sağa ilişkili): `koşul ? doğru : yanlış`
-3. `or` (kısa devreli)
-4. `and` (kısa devreli)
-5. `==`, `!=` (`=!` yasaktır)
+## 7. Operators and Precedence (Low to High)
+1. Assignment (statement): `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `^=` and update: `x++`, `x--` (statement or `for` step expression)
+2. Ternary (right-associative): `condition ? trueExpr : falseExpr`
+3. `or` (short-circuiting)
+4. `and` (short-circuiting)
+5. `==`, `!=` (`=!` is forbidden)
 6. `<`, `<=`, `>`, `>=`
-7. `+`, `-` (`String + String` birleştirir; `String + Number` -> `TypeError`, gizli dönüşüm yok)
+7. `+`, `-` (`String + String` concatenates; `String + Number` -> `TypeError`, no implicit conversion)
 8. `*`, `/`, `%`
-9. Tekli (unary): `-`, `not`
-10. `^` (sağa ilişkili; `-2^2 == -4`)
+9. Unary: `-`, `not`
+10. `^` (right-associative; `-2^2 == -4`)
 11. Postfix: `.ident`, `.(expr)`, `(args...)`
-12. Birincil: literaller, tanımlayıcı, `(expr)`, `[...]`, `{...}`, `function(...) {...}`, `class {...}`, `import(...)`
+12. Primary: literals, identifiers, `(expr)`, `[...]`, `{...}`, `function(...) {...}`, `class {...}`, `import(...)`
 
 ---
 
-## 8. Bloklar ve Fonksiyonlar
-- `if`, `elseif`, `else`, `while`, `for`, `loop`, `repeat`, `switch`, `case`, `default`, `try`, `catch`, `class` arkasındaki `{ ... }` **kontrol bloğudur**.
-- İfade konumundaki `{ ... }` (`var f = { ... }`, `task.spawn({ ... })`, `[{ ... }]`) **0 parametreli anonim fonksiyon (closure)** olarak parse edilir.
-- Parametreli anonim fonksiyon: `function(a: Number, b: Number): Number { return a + b }`.
-- İsimli fonksiyon: `[local|private|global|public] function Isim(a: Number, b: Number = 0): Number { ... }`.
-- `then` ve `do` opsiyoneldir.
+## 8. Blocks and Functions
+- A `{ ... }` after `if`, `elseif`, `else`, `while`, `for`, `loop`, `repeat`, `switch`, `case`, `default`, `try`, `catch`, `class` is a **control block**.
+- A `{ ... }` in expression position (`var f = { ... }`, `task.spawn({ ... })`, `[{ ... }]`) is parsed as a **0-parameter anonymous function (closure)**.
+- Parameterized anonymous function: `function(a: Number, b: Number): Number { return a + b }`.
+- Named function: `[local|private|global|public] function Name(a: Number, b: Number = 0): Number { ... }`.
+- `then` and `do` are optional.
 
 ---
 
-## 9. Sınıflar (`class`) — First-Class Değer
+## 9. Classes (`class`) — First-Class Value
 ```lull
-public val Oyuncu = class {
-    public var ad: String = "Isimsiz"
-    private var can: Number = 100
+public val Player = class {
+    public var name: String = "Unnamed"
+    private var hp: Number = 100
 
-    public function init(ad: String, can: Number) {
-        self.ad = ad
-        self.can = can
+    public function init(name: String, hp: Number) {
+        self.name = name
+        self.hp = hp
     }
 
-    public function hasarAl(m: Number) {
-        self.can = self.can - m
-        if self.can < 0 { self.can = 0 }
+    public function takeDamage(m: Number) {
+        self.hp = self.hp - m
+        if self.hp < 0 { self.hp = 0 }
     }
 
-    public function canOku(): Number {
-        return self.can
+    public function getHp(): Number {
+        return self.hp
     }
 }
 
-var p = Oyuncu("BayNoob", 100)   # 'new' yok
+var p = Player("BayNoob", 100)   # no 'new'
 ```
 
-- Metot içinde `self` implicit gelir (parametre listesine yazılmaz).
-- Sınıf dışından `private` alana/metoda erişim `AccessError` fırlatır.
-- `temp(1, 0) val Boss = class { ... }` gibi `temp` ile birleşir.
-- Kalıtım (`class(Parent)`) v0.2'dedir.
+- Inside a method `self` is implicit (it is not written in the parameter list).
+- Accessing a `private` field/method from outside the class raises `AccessError`.
+- Combines with `temp`, e.g. `temp(1, 0) val Boss = class { ... }`.
+- Inheritance (`class(Parent)`) is in v0.2.
 
 ---
 
-## 10. Akış Kontrolü
-### `if / elseif / else` (`then` opsiyonel)
-### `switch` (Çoklu Eşleşme — Tüm Uyan `case`'ler Çalışır)
-- **Koşul modu (`switch { ... }`):** Her `case` tam boolean ifade yazar; doğru olan **tüm** bloklar sırayla çalışır.
-- **Değer modu (`switch x { ... }`):** `case 1`, `case > 5`, `case 10, 20` kısayollarıyla her `case` bağımsız test edilir; doğru olan **tüm** bloklar çalışır.
-- `default`: Yalnızca **hiçbir** `case` eşleşmediyse çalışır.
-- `break` (`case` içinde): Yalnızca o `switch`'in kalan `case`'lerine bakmayı durdurur; dıştaki döngüyü kırmaz.
+## 10. Control Flow
+### `if / elseif / else` (`then` optional)
+### `switch` (Multi-Match — Every Matching `case` Runs)
+- **Condition mode (`switch { ... }`):** Each `case` writes a full boolean expression; **all** blocks whose condition is true run in order.
+- **Value mode (`switch x { ... }`):** Each `case` is tested independently with the shorthands `case 1`, `case > 5`, `case 10, 20`; **all** blocks whose test passes run.
+- `default`: Runs only when **no** `case` matched.
+- `break` (inside a `case`): Only stops looking at the remaining `case`s of that `switch`; it does not break an enclosing loop.
 
-### Döngüler (`do` opsiyonel)
-- `loop { ... }` veya `loop(mikrosaniye) { ... }` — argüman `Number >= 0` olmalıdır (`TypeError`/`ValueError`).
-- `while koşul [do] { ... }`
-- `repeat { ... } until koşul` — en az 1 kez çalışır; `koşul` `true` olunca durur; `until` gövdedeki yerel değişkenleri görür.
-- `for i = 0, i < 10, i++ [do] { ... }` — 3 parça virgülle ayrılır; `i` döngüye yereldir (opsiyonel `: Type` desteklenir).
-- `for key, value in pairs(tbl) [do] { ... }` — önce 0 tabanlı sayısal key'ler artan sırada, sonra kalan key'ler eklenme sırasında gezilir.
-- `break` ve `continue`: en içteki döngüyü (veya `switch` içindeki `break` için yalnızca `switch`'i) kontrol eder.
+### Loops (`do` optional)
+- `loop { ... }` or `loop(microseconds) { ... }` — the argument must be `Number >= 0` (`TypeError`/`ValueError`).
+- `while condition [do] { ... }`
+- `repeat { ... } until condition` — runs at least once; stops when `condition` becomes `true`; `until` can see local variables in the body.
+- `for i = 0, i < 10, i++ [do] { ... }` — 3 parts separated by commas; `i` is local to the loop (optional `: Type` supported).
+- `for key, value in pairs(tbl) [do] { ... }` — first the 0-based numeric keys in ascending order, then the remaining keys in insertion order.
+- `break` and `continue`: target the innermost loop (or, for `break` inside a `switch`, only the `switch`).
 
 ---
 
-## 11. Hata Yakalama
+## 11. Error Handling
 ```lull
 try {
-    error("sorun cikti")
+    error("something went wrong")
 } catch err {
     print(err.kind + ": " + err.message)
 }
 ```
-- `err` bir `Table`'dır: `[kind = String, message = String]`.
-- Standart `kind` değerleri: `SyntaxError`, `TypeError`, `MutabilityError`, `TempExpiredError`, `TempError`, `AccessError`, `ValueError`, `ImportError`, `RuntimeError`.
+- `err` is a `Table`: `[kind = String, message = String]`.
+- Standard `kind` values: `SyntaxError`, `TypeError`, `MutabilityError`, `TempExpiredError`, `TempError`, `AccessError`, `ValueError`, `ImportError`, `RuntimeError`.
 
 ---
 
-## 12. Modüller (`import`)
-- `var m = import("yol/dosya.lull")` (`.lull` yoksa otomatik eklenir; çağıran dosyaya göre `Host` üzerinden çözülür).
-- Sonuçlar cache'lenir; döngüsel `import` tespit edilip `ImportError` fırlatılır.
-- Açık `return` varsa o değer, yoksa üst düzey `public`/`global` tanımları içeren bir `Table` döner.
+## 12. Modules (`import`)
+- `var m = import("path/file.lull")` (`.lull` is appended automatically if missing; resolved via `Host` relative to the calling file).
+- Results are cached; cyclic `import` is detected and raises `ImportError`.
+- If there is an explicit `return`, that value is returned; otherwise a `Table` containing the top-level `public`/`global` definitions is returned.
 
 ---
 
-## 13. Concurrency (`task`) — Global Mutex Yok
-- `Arc<Mutex<...>>` ile her değişken okumasında kilit **alınmaz**.
-- `task.spawn(fn, args...)` ve `task.thread(fn, args...)` yeni hafif **izole VM** başlatır (bytecode chunk + argümanlar/upvalue değerleri güvenli biçimde kopyalanır; `Host` ise `Arc<dyn Host>` ile paylaşılır).
-- Thread'ler arası iletişim **`task.channel()`** ile yapılır:
+## 13. Concurrency (`task`) — No Global Mutex
+- A lock is **never taken** on every variable read via `Arc<Mutex<...>>`.
+- `task.spawn(fn, args...)` and `task.thread(fn, args...)` start a new lightweight **isolated VM** (the bytecode chunk plus argument/upvalue values are safely copied; the `Host` is shared via `Arc<dyn Host>`).
+- Communication between threads is done with **`task.channel()`**:
   - `var ch = task.channel()`
-  - `ch.send(deger)` -> kanala değer yollar
-  - `ch.recv()` -> değer gelene kadar bekler
-  - `ch.tryRecv()` -> varsa değeri, yoksa `nil` döndürür
-- `Thread` handle metotları: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "cancelled"`).
+  - `ch.send(value)` -> sends a value to the channel
+  - `ch.recv()` -> blocks until a value arrives
+  - `ch.tryRecv()` -> returns the value if available, otherwise `nil`
+- `Thread` handle methods: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "cancelled"`).
 
 ---
 
-## 14. Standart Kütüphane (v0.1)
-- **Genel:** `print(...)`, `input(prompt?)`, `pairs(tbl)`, `len(x)`, `typeof(x)`, `toString(x)`, `toNumber(x)`, `error(msg)`
+## 14. Standard Library (v0.1)
+- **General:** `print(...)`, `input(prompt?)`, `pairs(tbl)`, `len(x)`, `typeof(x)`, `toString(x)`, `toNumber(x)`, `error(msg)`
 - **String:** `.len()`, `.upper()`, `.lower()`, `.trim()`, `.contains(s)`
 - **Number:** `.toString()`, `.floor()`, `.ceil()`, `.abs()`
 - **Table:** `.len()`, `.push(v)`, `.pop()`, `.hasKey(k)`, `.remove(k)`
-- **`time`:** `time.sleep(sn)`, `time.wait(sn)` (geçen gerçek süreyi döndürür), `time.clock()`, `time.os()`, `time.date(fmt?)`
+- **`time`:** `time.sleep(s)`, `time.wait(s)` (returns the actual elapsed time), `time.clock()`, `time.os()`, `time.date(fmt?)`
 - **`task`:** `task.spawn(fn, ...)`, `task.thread(fn, ...)`, `task.channel()`
 
 ---
 
-## 14.1 Uygulama Kararları (v0.1 Netleştirmeleri)
-- **Sınıf içi `temp`:** `class` gövdesinde alan düzeyinde `temp(...)` v0.1'de `SyntaxError`'dır; sınıfı tutan dış değişkenlerde ve metot local'lerinde desteklenir.
-- **`pairs`:** Yalnızca `for k, v in pairs(tbl)` özel formudur. Tek başına `pairs(tbl)` çağrısı hata (`ValueError`), `Table` olmayan argüman `TypeError` üretir. Döngü girişinde anahtar snapshot'ı alınır: önce 0 tabanlı sayısal key'ler artan sırada, ardından diğer key'ler eklenme sırasında.
-- **`print`:** `print(a, b, ...)` argümanları tek boşluk (`" "`) ile birleştirip tek satır yazar; `print()` boş satır basar; tam sayı değerli `Number` `.0` olmadan yazdırılır. Dönüş `nil`.
-- **Küçük semantikler:** `typeof(nil) == "nil"`. Varsayılan parametre, argüman eksik veya `nil` ise uygulanır. `time.date()` varsayılanı UTC `YYYY-MM-DD HH:mm:ss` biçimindedir (saf `std`). `1e5` üs gösterimi v0.1'de yoktur. `not` önceliği `(not a) == b` şeklindedir.
-- **Thread durumları:** `status()` küçük harf döndürür: `"ready" | "running" | "done" | "cancelled"`.
-  - `join()` -> `nil`; `running` ise bekler, thread yakalanmamış hata fırlattıysa bunu çağıran thread'e iletir (`try/catch` yakalayabilir); `ready` iken `RuntimeError`; `done`/`cancelled` iken no-op.
-  - `cancel()` -> `ready` iken doğrudan `"cancelled"`; `running` iken kooperatif `AtomicBool` bayrağıyla sonraki VM adımında durup `"cancelled"`; `done`/`cancelled` iken no-op.
-  - `start()` -> yalnızca `"ready"` durumunda çalışır; aksi halde `RuntimeError`.
-- **`error(msg)`:** `kind = "RuntimeError"`; `msg` string değilse `toString` ile metne çevrilir.
+## 14.1 Implementation Decisions (v0.1 Clarifications)
+- **`temp` inside a class:** Field-level `temp(...)` in a `class` body is a `SyntaxError` in v0.1; it is supported on outer variables holding a class and on method locals.
+- **`pairs`:** Only the special form `for k, v in pairs(tbl)` exists. Calling `pairs(tbl)` on its own is an error (`ValueError`), and a non-`Table` argument raises `TypeError`. A key snapshot is taken at loop entry: first the 0-based numeric keys in ascending order, then the other keys in insertion order.
+- **`print`:** `print(a, b, ...)` joins its arguments with a single space (`" "`) and writes one line; `print()` prints an empty line; a `Number` with an integer value is printed without `.0`. Returns `nil`.
+- **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.1. `not` precedence behaves as `(not a) == b`.
+- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"`.
+  - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done`/`cancelled` it is a no-op.
+  - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`cancelled` it is a no-op.
+  - `start()` -> works only in the `"ready"` state; otherwise `RuntimeError`.
+- **`error(msg)`:** `kind = "RuntimeError"`; if `msg` is not a string it is converted to text with `toString`.
 
-## 15. v0.1 Dışı (v0.2+ Yol Haritası)
-- Cranelift JIT / native binary derleyici
-- Typed / unboxed hızlı opcode geçişi (`ADD_NUM` vb.) — v0.1'de mimari buna hazır bırakılır
-- Dinamik Rust `cdylib` eklenti yükleyici (`import("lib.dll")`)
-- String interpolation (`"skor: {skor}"`), sınıf kalıtımı (`class(Parent)`), LSP / VS Code eklentisi, `fs`/`json`/`http` stdlib.
+## 15. Beyond v0.1 (v0.2+ Roadmap)
+- Cranelift JIT / native binary compiler
+- Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.1 architecture is left ready for this
+- Dynamic Rust `cdylib` plugin loader (`import("lib.dll")`)
+- String interpolation (`"score: {score}"`), class inheritance (`class(Parent)`), LSP / VS Code extension, and `fs`/`json`/`http` stdlib.

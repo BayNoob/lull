@@ -1,20 +1,20 @@
-# Mikro-benchmark: normal degisken ve temp maliyeti (100000 iterasyon)
-# Release ile calistirin: cargo run --release -p lull-cli -- run examples/bench.lull
+# Micro-benchmark: normal variable vs temp cost (100000 iterations)
+# Run in release mode: cargo run --release -p lull-cli -- run examples/bench.lull
 
-var iterasyon: Number = 100000
+var iterations: Number = 100000
 
 var t0 = time.clock()
-var toplam = 0
-for i = 0, i < iterasyon, i++ {
-    toplam += i
+var total = 0
+for i = 0, i < iterations, i++ {
+    total += i
 }
 var t1 = time.clock()
-print("normal: toplam=" + toString(toplam) + " sure=" + toString(t1 - t0))
+print("normal: sum=" + toString(total) + " time=" + toString(t1 - t0))
 
-temp(_, _) var tempToplam = 0
+temp(_, _) var tempTotal = 0
 var t2 = time.clock()
-for i = 0, i < iterasyon, i++ {
-    tempToplam += i
+for i = 0, i < iterations, i++ {
+    tempTotal += i
 }
 var t3 = time.clock()
-print("temp: toplam=" + toString(tempToplam) + " sure=" + toString(t3 - t2))
+print("temp: sum=" + toString(tempTotal) + " time=" + toString(t3 - t2))

@@ -1,11 +1,11 @@
-//! `lull` hata türleri.
+//! `lull` error types.
 //!
-//! Tüm lexer / parser / derleyici / VM hataları `LullError` ile temsil edilir.
-//! `kind`, SPEC §11'deki standart `kind` string'lerinden biridir.
+//! All lexer / parser / compiler / VM errors are represented by `LullError`.
+//! `kind` is one of the standard `kind` strings from SPEC §11.
 
 use std::fmt;
 
-/// Standart hata türleri (SPEC §11).
+/// Standard error kinds (SPEC §11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
     SyntaxError,
@@ -20,7 +20,7 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
-    /// `err.kind` tablosunda ve CLI çıktısında kullanılan ad.
+    /// Name used in the `err.kind` table and in CLI output.
     pub fn as_str(&self) -> &'static str {
         match self {
             ErrorKind::SyntaxError => "SyntaxError",
@@ -42,19 +42,19 @@ impl fmt::Display for ErrorKind {
     }
 }
 
-/// Kaynak konumlu `lull` hatası.
+/// A `lull` error with an optional source location.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LullError {
     pub kind: ErrorKind,
     pub message: String,
-    /// 1 tabanlı satır (varsa).
+    /// 1-based line (if available).
     pub line: Option<u32>,
-    /// 1 tabanlı sütun (varsa).
+    /// 1-based column (if available).
     pub col: Option<u32>,
 }
 
 impl LullError {
-    /// Konumsuz genel hata.
+    /// General error without a location.
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -64,7 +64,7 @@ impl LullError {
         }
     }
 
-    /// Konumlu hata.
+    /// Error with a location.
     pub fn at(
         kind: ErrorKind,
         message: impl Into<String>,
@@ -79,17 +79,17 @@ impl LullError {
         }
     }
 
-    /// `SyntaxError` kısayolu.
+    /// `SyntaxError` shortcut.
     pub fn syntax(message: impl Into<String>, line: u32, col: u32) -> Self {
         Self::at(ErrorKind::SyntaxError, message, line, col)
     }
 
-    /// `TempError` kısayolu (lex/parse anında konumlu).
+    /// `TempError` shortcut (with a location at lex/parse time).
     pub fn temp(message: impl Into<String>, line: u32, col: u32) -> Self {
         Self::at(ErrorKind::TempError, message, line, col)
     }
 
-    /// Konumu olan bir hataya konum ekler (varsa dokunmaz).
+    /// Adds a location to an error that has none (leaves an existing one untouched).
     pub fn with_pos(mut self, line: u32, col: u32) -> Self {
         if self.line.is_none() {
             self.line = Some(line);
@@ -104,7 +104,7 @@ impl fmt::Display for LullError {
         write!(f, "{}: {}", self.kind.as_str(), self.message)?;
         match (self.line, self.col) {
             (Some(line), Some(col)) => write!(f, " ({}:{})", line, col),
-            (Some(line), None) => write!(f, " (satir {})", line),
+            (Some(line), None) => write!(f, " (line {})", line),
             _ => Ok(()),
         }
     }
@@ -131,13 +131,13 @@ mod tests {
 
     #[test]
     fn error_display_with_and_without_pos() {
-        let e = LullError::syntax("beklenmeyen token", 3, 7);
-        assert_eq!(e.to_string(), "SyntaxError: beklenmeyen token (3:7)");
+        let e = LullError::syntax("unexpected token", 3, 7);
+        assert_eq!(e.to_string(), "SyntaxError: unexpected token (3:7)");
 
-        let e = LullError::new(ErrorKind::TypeError, "sayi bekleniyordu");
-        assert_eq!(e.to_string(), "TypeError: sayi bekleniyordu");
+        let e = LullError::new(ErrorKind::TypeError, "expected a number");
+        assert_eq!(e.to_string(), "TypeError: expected a number");
 
-        let e = LullError::temp("gecersiz hedef", 1, 2).with_pos(9, 9);
+        let e = LullError::temp("invalid target", 1, 2).with_pos(9, 9);
         assert_eq!(e.line, Some(1));
         assert_eq!(e.col, Some(2));
     }

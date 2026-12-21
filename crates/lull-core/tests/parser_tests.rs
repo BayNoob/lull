@@ -1,23 +1,23 @@
-//! Faz 1 parser / AST testleri (pozitif + negatif kenar durumlari).
+//! Phase 1 parser / AST tests (positive + negative edge cases).
 
 use lull_core::ast::*;
 use lull_core::error::{ErrorKind, LullError};
 use lull_core::parse_program;
 
 // ----------------------------------------------------------------------
-// Yardımcılar
+// Helpers
 // ----------------------------------------------------------------------
 
 fn parse_ok(src: &str) -> Program {
     match parse_program(src, "test.lull") {
         Ok(p) => p,
-        Err(e) => panic!("beklenmeyen hata: {}\nkaynak:\n{}", e, src),
+        Err(e) => panic!("unexpected error: {}\nsource:\n{}", e, src),
     }
 }
 
 fn parse_err(src: &str) -> LullError {
     match parse_program(src, "test.lull") {
-        Ok(p) => panic!("hata bekleniyordu ama parse basarili:\n{}\n{:?}", src, p),
+        Ok(p) => panic!("expected an error but parse succeeded:\n{}\n{:?}", src, p),
         Err(e) => e,
     }
 }
@@ -27,7 +27,7 @@ fn assert_syntax_err(src: &str) -> LullError {
     assert_eq!(
         e.kind,
         ErrorKind::SyntaxError,
-        "SyntaxError bekleniyordu, bulunan: {} (kaynak: {:?})",
+        "expected SyntaxError, found: {} (source: {:?})",
         e,
         src
     );
@@ -39,7 +39,7 @@ fn assert_temp_err(src: &str) -> LullError {
     assert_eq!(
         e.kind,
         ErrorKind::TempError,
-        "TempError bekleniyordu, bulunan: {} (kaynak: {:?})",
+        "expected TempError, found: {} (source: {:?})",
         e,
         src
     );
@@ -51,27 +51,27 @@ fn first_stmt(src: &str) -> Stmt {
         .items
         .into_iter()
         .next()
-        .unwrap_or_else(|| panic!("statement yok: {:?}", src))
+        .unwrap_or_else(|| panic!("no statement: {:?}", src))
 }
 
-/// Tek `Expr` statement'tan ifade düğümü.
+/// Expression node from a single `Expr` statement.
 fn expr(src: &str) -> Expr {
     let prog = parse_ok(src);
-    assert_eq!(prog.items.len(), 1, "tek ifade bekleniyordu: {:?}", src);
+    assert_eq!(prog.items.len(), 1, "expected a single expression: {:?}", src);
     match prog.items.into_iter().next().unwrap().kind {
         StmtKind::Expr(e) => e,
-        other => panic!("ifade statement bekleniyordu, bulunan: {:?}", other),
+        other => panic!("expected an expression statement, found: {:?}", other),
     }
 }
 
 fn ident_expr(e: &Expr) -> &str {
     match &e.kind {
         ExprKind::Ident(s) => s,
-        other => panic!("Ident bekleniyordu, bulunan: {:?}", other),
+        other => panic!("expected Ident, found: {:?}", other),
     }
 }
 
-/// Konumlardan bağımsız ifade şekli (s-expression).
+/// Position-independent expression shape (s-expression).
 fn shape(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Number(n) => format!("{}", n),
@@ -170,8 +170,8 @@ fn eshape(src: &str) -> String {
     shape(&expr(src))
 }
 
-/// `then` / `do` gibi opsiyonel kelimelerin kaydırdığı konumları sıfırlar;
-/// yapısal AST eşitliği karşılaştırmaları için kullanılır.
+/// Zeroes out positions shifted by optional words like `then` / `do`;
+/// used for structural AST equality comparisons.
 fn strip_expr(e: &Expr) -> Expr {
     let kind = match &e.kind {
         ExprKind::Number(n) => ExprKind::Number(*n),
@@ -422,24 +422,24 @@ fn strip_program(p: &Program) -> Program {
     }
 }
 
-/// Konumlardan bağımsız yapısal eşitlik.
+/// Position-independent structural equality.
 fn assert_same_shape(a: &str, b: &str) {
     assert_eq!(
         strip_program(&parse_ok(a)),
         strip_program(&parse_ok(b)),
-        "AST yapilari ayni olmali:\n  a = {}\n  b = {}",
+        "AST structures must be identical:\n  a = {}\n  b = {}",
         a,
         b
     );
 }
 
 // ----------------------------------------------------------------------
-// then / do opsiyonel — birebir aynı AST
+// then / do optional — identical AST
 // ----------------------------------------------------------------------
 
 #[test]
 fn then_do_optional_produce_identical_ast() {
-    // `then`/`do` yalnizca konumlari kaydirir; yapilanan AST birebir aynidir.
+    // `then`/`do` only shift positions; the resulting AST is identical.
     assert_same_shape(
         "if x { y() } elseif z { w() } else { q() }",
         "if x then { y() } elseif z then { w() } else { q() }",
@@ -454,13 +454,13 @@ fn then_do_optional_produce_identical_ast() {
         "if x { y() } elseif z { w() }",
         "if x then { y() } elseif z then { w() }",
     );
-    // `while` kosulunda parantez/ternary ile `do` karisikligi yok.
+    // No confusion between parentheses/ternary and `do` in a `while` condition.
     assert_same_shape(
         "while a ? b : c { d() }",
         "while a ? b : c do { d() }",
     );
 
-    // `for i: Number = ...` tip alanini doldurur; geri kalan ayni.
+    // `for i: Number = ...` fills the type field; the rest is the same.
     let with_ty = parse_ok("for i: Number = 0, i < 3, i++ { f(i) }");
     let without_ty = parse_ok("for i = 0, i < 3, i++ { f(i) }");
     match (&with_ty.items[0].kind, &without_ty.items[0].kind) {
@@ -490,12 +490,12 @@ fn then_do_optional_produce_identical_ast() {
             assert_eq!(strip_stmt(s1), strip_stmt(s2));
             assert_eq!(strip_block(b1), strip_block(b2));
         }
-        other => panic!("ForC bekleniyordu: {:?}", other),
+        other => panic!("expected ForC: {:?}", other),
     }
 }
 
 // ----------------------------------------------------------------------
-// Öncelik ve ilişkilendirme (SPEC §7)
+// Precedence and associativity (SPEC §7)
 // ----------------------------------------------------------------------
 
 #[test]
@@ -538,7 +538,7 @@ fn precedence_arithmetic_and_comparison() {
 
 #[test]
 fn precedence_not() {
-    // SPEC §14.1: `not` önceliği `(not a) == b` şeklindedir.
+    // SPEC §14.1: `not` precedence is `(not a) == b`.
     assert_eq!(eshape("not a == b"), "(== (not a) b)");
     assert_eq!(eshape("not a and b"), "(and (not a) b)");
     assert_eq!(eshape("not a.b"), "(not (get a b))");
@@ -554,13 +554,13 @@ fn precedence_string_concat_and_method() {
 }
 
 // ----------------------------------------------------------------------
-// Aynı satır çağrı kuralı ve erişim zincirleri
+// Same-line call rule and access chains
 // ----------------------------------------------------------------------
 
 #[test]
 fn newline_breaks_call_binding() {
     let prog = parse_ok("var a = f\n(1 + 2)");
-    assert_eq!(prog.items.len(), 2, "iki statement bekleniyordu");
+    assert_eq!(prog.items.len(), 2, "expected two statements");
     match &prog.items[0].kind {
         StmtKind::VarDecl {
             name, init: Some(init), ..
@@ -568,11 +568,11 @@ fn newline_breaks_call_binding() {
             assert_eq!(name, "a");
             assert_eq!(shape(init), "f");
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
     match &prog.items[1].kind {
         StmtKind::Expr(e) => assert_eq!(shape(e), "(+ 1 2)"),
-        other => panic!("Expr bekleniyordu: {:?}", other),
+        other => panic!("expected Expr: {:?}", other),
     }
 }
 
@@ -586,69 +586,69 @@ fn same_line_call_binds() {
 
 #[test]
 fn newline_breaks_member_call_but_dot_continues() {
-    // `.` newline sonrasinda devam eder, `(` ise ayni satirda olmali.
-    let e = expr("veri\n.ad");
-    assert_eq!(shape(&e), "(get veri ad)");
+    // `.` continues after a newline, while `(` must be on the same line.
+    let e = expr("data\n.name");
+    assert_eq!(shape(&e), "(get data name)");
 
     let prog = parse_ok("var a = f\n.x()");
-    assert_eq!(prog.items.len(), 1, "`.x()` newline sonrasi devam etmeli");
+    assert_eq!(prog.items.len(), 1, "`.x()` must continue after a newline");
     match &prog.items[0].kind {
         StmtKind::VarDecl { init: Some(init), .. } => {
             assert_eq!(shape(init), "(call (get f x))");
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
 
     let prog = parse_ok("f\n(x)");
-    assert_eq!(prog.items.len(), 2, "`f\\n(x)` cagri olmamali");
+    assert_eq!(prog.items.len(), 2, "`f\\n(x)` must not be a call");
 }
 
 #[test]
 fn member_access_forms() {
-    assert_eq!(eshape("veri.ad"), "(get veri ad)");
-    assert_eq!(eshape("veri.(\"ad\")"), "(geti veri \"ad\")");
-    assert_eq!(eshape("veri.(0)"), "(geti veri 0)");
-    assert_eq!(eshape("veri.(\"0\")"), "(geti veri \"0\")");
-    assert_eq!(eshape("veri.(-1)"), "(geti veri (neg 1))");
-    assert_eq!(eshape("veri.(dinamikKey)"), "(geti veri dinamikKey)");
-    assert_eq!(eshape("veri.len()"), "(call (get veri len))");
-    assert_eq!(eshape("veri.(\"len\")"), "(geti veri \"len\")");
-    assert_eq!(eshape("veri.(\"oyun adi\")"), "(geti veri \"oyun adi\")");
+    assert_eq!(eshape("data.name"), "(get data name)");
+    assert_eq!(eshape("data.(\"name\")"), "(geti data \"name\")");
+    assert_eq!(eshape("data.(0)"), "(geti data 0)");
+    assert_eq!(eshape("data.(\"0\")"), "(geti data \"0\")");
+    assert_eq!(eshape("data.(-1)"), "(geti data (neg 1))");
+    assert_eq!(eshape("data.(dynamicKey)"), "(geti data dynamicKey)");
+    assert_eq!(eshape("data.len()"), "(call (get data len))");
+    assert_eq!(eshape("data.(\"len\")"), "(geti data \"len\")");
+    assert_eq!(eshape("data.(\"game name\")"), "(geti data \"game name\")");
     assert_eq!(eshape("a.b.c()"), "(call (get (get a b) c))");
-    assert_eq!(eshape("veri.(0).ad"), "(get (geti veri 0) ad)");
+    assert_eq!(eshape("data.(0).name"), "(get (geti data 0) name)");
 }
 
 #[test]
 fn dotted_number_key_is_syntax_error() {
-    let e = assert_syntax_err("var x = veri.0");
+    let e = assert_syntax_err("var x = data.0");
     assert!(
         e.message.contains(".(0)"),
-        "mesaj parantezli kullanimi soylemeli: {}",
+        "message should mention the parenthesized form: {}",
         e.message
     );
-    let e = assert_syntax_err("veri.3.14");
-    assert!(e.message.contains("3.14"), "mesaj: {}", e.message);
+    let e = assert_syntax_err("data.3.14");
+    assert!(e.message.contains("3.14"), "message: {}", e.message);
 }
 
 #[test]
 fn square_bracket_access_is_syntax_error() {
-    let e = assert_syntax_err("veri[0]");
+    let e = assert_syntax_err("data[0]");
     assert!(
         e.message.contains(".()"),
-        "mesaj `.()` kullanimi soylemeli: {}",
+        "message should mention `.()`: {}",
         e.message
     );
-    assert_syntax_err("var x = veri[0]");
+    assert_syntax_err("var x = data[0]");
 }
 
 #[test]
 fn eq_bang_is_syntax_error() {
     let e = assert_syntax_err("var x = 0 =! 0");
-    assert!(e.message.contains("!="), "mesaj: {}", e.message);
+    assert!(e.message.contains("!="), "message: {}", e.message);
 }
 
 // ----------------------------------------------------------------------
-// Table literalleri
+// Table literals
 // ----------------------------------------------------------------------
 
 #[test]
@@ -664,24 +664,24 @@ fn table_named_dynamic_positional_mixed() {
     let src = r#"[
         "a",
         "b",
-        ad = "lull",
-        "oyun adi" = "Lull Game",
-        "0" = "str sifir",
-        (-1) = "eksi",
-        (dinamikKey) = "deger"
+        name = "lull",
+        "game name" = "Lull Game",
+        "0" = "str zero",
+        (-1) = "minus",
+        (dynamicKey) = "value"
     ]"#;
     assert_eq!(
         eshape(src),
-        "[\"a\" \"b\" (named \"ad\" \"lull\") (named \"oyun adi\" \"Lull Game\") (named \"0\" \"str sifir\") (dyn (neg 1) \"eksi\") (dyn dinamikKey \"deger\")]"
+        "[\"a\" \"b\" (named \"name\" \"lull\") (named \"game name\" \"Lull Game\") (named \"0\" \"str zero\") (dyn (neg 1) \"minus\") (dyn dynamicKey \"value\")]"
     );
 }
 
 #[test]
 fn table_colon_is_syntax_error() {
-    let e = assert_syntax_err("var t = [ad: \"x\"]");
-    assert!(e.message.contains("="), "mesaj: {}", e.message);
-    assert_syntax_err("var t = [1, 2, ad: 3]");
-    assert_syntax_err("var t = [\"ad\": 1]");
+    let e = assert_syntax_err("var t = [name: \"x\"]");
+    assert!(e.message.contains("="), "message: {}", e.message);
+    assert_syntax_err("var t = [1, 2, name: 3]");
+    assert_syntax_err("var t = [\"name\": 1]");
 }
 
 #[test]
@@ -723,11 +723,11 @@ fn for_c_forms() {
                     assert_eq!(ident_expr(target), "i");
                     assert!(*inc);
                 }
-                other => panic!("Update bekleniyordu: {:?}", other),
+                other => panic!("expected Update: {:?}", other),
             }
             assert_eq!(body.len(), 1);
         }
-        other => panic!("ForC bekleniyordu: {:?}", other),
+        other => panic!("expected ForC: {:?}", other),
     }
 
     let s = first_stmt("for i: Number = 0, i < 10, i-- { }");
@@ -736,10 +736,10 @@ fn for_c_forms() {
             assert_eq!(*ty, Some(TypeTag::Number));
             match &step.kind {
                 StmtKind::Update { inc, .. } => assert!(!*inc),
-                other => panic!("Update bekleniyordu: {:?}", other),
+                other => panic!("expected Update: {:?}", other),
             }
         }
-        other => panic!("ForC bekleniyordu: {:?}", other),
+        other => panic!("expected ForC: {:?}", other),
     }
 }
 
@@ -753,24 +753,24 @@ fn for_c_step_assign_and_expr() {
                 assert_eq!(*op, AssignOp::Add);
                 assert_eq!(shape(value), "2");
             }
-            other => panic!("Assign bekleniyordu: {:?}", other),
+            other => panic!("expected Assign: {:?}", other),
         },
-        other => panic!("ForC bekleniyordu: {:?}", other),
+        other => panic!("expected ForC: {:?}", other),
     }
 
-    let s = first_stmt("for i = 0, i < 10, adim() { }");
+    let s = first_stmt("for i = 0, i < 10, step() { }");
     match &s.kind {
         StmtKind::ForC { step, .. } => match &step.kind {
-            StmtKind::Expr(e) => assert_eq!(shape(e), "(call adim)"),
-            other => panic!("Expr bekleniyordu: {:?}", other),
+            StmtKind::Expr(e) => assert_eq!(shape(e), "(call step)"),
+            other => panic!("expected Expr: {:?}", other),
         },
-        other => panic!("ForC bekleniyordu: {:?}", other),
+        other => panic!("expected ForC: {:?}", other),
     }
 }
 
 #[test]
 fn for_in_forms() {
-    let s = first_stmt("for k, v in pairs(veri) { f(k, v) }");
+    let s = first_stmt("for k, v in pairs(data) { f(k, v) }");
     match &s.kind {
         StmtKind::ForIn {
             key,
@@ -780,10 +780,10 @@ fn for_in_forms() {
         } => {
             assert_eq!(key, "k");
             assert_eq!(value, "v");
-            assert_eq!(shape(iterable), "(call pairs veri)");
+            assert_eq!(shape(iterable), "(call pairs data)");
             assert_eq!(body.len(), 1);
         }
-        other => panic!("ForIn bekleniyordu: {:?}", other),
+        other => panic!("expected ForIn: {:?}", other),
     }
 }
 
@@ -791,11 +791,11 @@ fn for_in_forms() {
 fn for_in_requires_pairs_call() {
     assert_syntax_err("for x in y { }");
     assert_syntax_err("for x in pairs(y) { }");
-    assert_syntax_err("for k, v in diger(t) { }");
+    assert_syntax_err("for k, v in other(t) { }");
     assert_syntax_err("for k, v in t { }");
     assert_syntax_err("for k, v in pairs(t, u) { }");
     assert_syntax_err("for k, v in pairs() { }");
-    // `pairs` baska ifadede normal identifier olarak kalir.
+    // `pairs` stays a normal identifier in other expressions.
     assert_eq!(eshape("pairs(t)"), "(call pairs t)");
 }
 
@@ -807,7 +807,7 @@ fn repeat_loop_while_forms() {
             assert_eq!(body.len(), 1);
             assert_eq!(shape(until), "(== x 1)");
         }
-        other => panic!("Repeat bekleniyordu: {:?}", other),
+        other => panic!("expected Repeat: {:?}", other),
     }
 
     let s = first_stmt("loop { break }");
@@ -816,7 +816,7 @@ fn repeat_loop_while_forms() {
             assert!(delay.is_none());
             assert!(matches!(body[0].kind, StmtKind::Break));
         }
-        other => panic!("Loop bekleniyordu: {:?}", other),
+        other => panic!("expected Loop: {:?}", other),
     }
 
     let s = first_stmt("loop(500) { break }");
@@ -824,7 +824,7 @@ fn repeat_loop_while_forms() {
         StmtKind::Loop { delay, .. } => {
             assert_eq!(shape(delay.as_ref().unwrap()), "500");
         }
-        other => panic!("Loop bekleniyordu: {:?}", other),
+        other => panic!("expected Loop: {:?}", other),
     }
 
     let s = first_stmt("while a < 10 do { a++ }");
@@ -833,7 +833,7 @@ fn repeat_loop_while_forms() {
             assert_eq!(shape(cond), "(< a 10)");
             assert_eq!(body.len(), 1);
         }
-        other => panic!("While bekleniyordu: {:?}", other),
+        other => panic!("expected While: {:?}", other),
     }
 }
 
@@ -845,9 +845,9 @@ fn repeat_loop_while_forms() {
 fn switch_condition_mode() {
     let s = first_stmt(
         r#"switch {
-            case skor == 1 { print("bir") }
-            case skor > 5 { print("buyuk") }
-            default { print("hicbiri") }
+            case score == 1 { print("one") }
+            case score > 5 { print("large") }
+            default { print("none") }
         }"#,
     );
     match &s.kind {
@@ -858,11 +858,11 @@ fn switch_condition_mode() {
         } => {
             assert!(subject.is_none());
             assert_eq!(cases.len(), 2);
-            assert!(matches!(&cases[0].tests[..], [CaseTest::Expr(e)] if shape(e) == "(== skor 1)"));
-            assert!(matches!(&cases[1].tests[..], [CaseTest::Expr(e)] if shape(e) == "(> skor 5)"));
+            assert!(matches!(&cases[0].tests[..], [CaseTest::Expr(e)] if shape(e) == "(== score 1)"));
+            assert!(matches!(&cases[1].tests[..], [CaseTest::Expr(e)] if shape(e) == "(> score 5)"));
             assert!(default.is_some());
         }
-        other => panic!("Switch bekleniyordu: {:?}", other),
+        other => panic!("expected Switch: {:?}", other),
     }
 }
 
@@ -908,11 +908,11 @@ fn switch_value_mode_tests() {
                     assert_eq!(shape(b), "7");
                     assert_eq!(shape(c), "9");
                 }
-                other => panic!("beklenmeyen testler: {:?}", other),
+                other => panic!("unexpected tests: {:?}", other),
             }
             assert!(default.is_some());
         }
-        other => panic!("Switch bekleniyordu: {:?}", other),
+        other => panic!("expected Switch: {:?}", other),
     }
 }
 
@@ -923,7 +923,7 @@ fn switch_body_only_allows_case_and_default() {
     assert_syntax_err("switch x { default {} case 1 {} }");
     assert_syntax_err("switch x { default {} default {} }");
     assert_syntax_err("switch x { case 1 { }");
-    // Bos switch gecerli.
+    // An empty switch is valid.
     let s = first_stmt("switch x { }");
     match s.kind {
         StmtKind::Switch {
@@ -935,24 +935,24 @@ fn switch_body_only_allows_case_and_default() {
             assert!(cases.is_empty());
             assert!(default.is_none());
         }
-        other => panic!("Switch bekleniyordu: {:?}", other),
+        other => panic!("expected Switch: {:?}", other),
     }
 }
 
 #[test]
 fn switch_break_binds_to_switch_and_continue_needs_loop() {
-    // switch icinde break gecerli.
+    // break inside a switch is valid.
     parse_ok("switch x { case 1 { break } default { break } }");
-    // switch icinde continue (dongu yok) gecersiz.
+    // continue inside a switch (no loop) is invalid.
     assert_syntax_err("switch x { case 1 { continue } }");
-    // Dongu icindeki switch icinde break ve continue gecerli.
+    // break and continue inside a switch within a loop are valid.
     parse_ok("for i = 0, i < 3, i++ { switch i { case 1 { break } case 2 { continue } } }");
-    // switch icindeki fonksiyonda break gecersiz.
+    // break inside a function within a switch is invalid.
     assert_syntax_err("switch x { case 1 { var f = { break } } }");
 }
 
 // ----------------------------------------------------------------------
-// break / continue bağlamları
+// break / continue contexts
 // ----------------------------------------------------------------------
 
 #[test]
@@ -980,15 +980,15 @@ fn break_continue_valid_contexts() {
 fn break_continue_trailing_statement_same_line_error() {
     assert_syntax_err("while x { break y }");
     assert_syntax_err("while x { continue y }");
-    // Sonraki satirda ifade olabilir.
+    // An expression may follow on the next line.
     parse_ok("while x {\n break\n y()\n}");
-    // `}` veya `;` ayni satirda olabilir.
+    // `}` or `;` may be on the same line.
     parse_ok("while x { break; }");
     parse_ok("while x { if y { break } }");
 }
 
 // ----------------------------------------------------------------------
-// temp bildirimleri ve temp.* formları
+// temp declarations and temp.* forms
 // ----------------------------------------------------------------------
 
 fn var_decl_fields(src: &str) -> (Visibility, Mutability, Option<TempQuota>, String, Option<TypeTag>) {
@@ -1001,40 +1001,40 @@ fn var_decl_fields(src: &str) -> (Visibility, Mutability, Option<TempQuota>, Str
             ty,
             init,
         } => {
-            assert!(init.is_some(), "init zorunlu");
+            assert!(init.is_some(), "init is required");
             (visibility, mutability, temp, name, ty)
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
 }
 
 #[test]
 fn temp_declarations_four_forms() {
     let (vis, mutab, temp, name, ty) =
-        var_decl_fields(r#"temp(4, 8) public var anahtar: String = "ABC""#);
+        var_decl_fields(r#"temp(4, 8) public var key: String = "ABC""#);
     assert_eq!(vis, Visibility::Public);
     assert_eq!(mutab, Mutability::Var);
     assert_eq!(temp, Some(TempQuota { read: Some(4), write: Some(8) }));
-    assert_eq!(name, "anahtar");
+    assert_eq!(name, "key");
     assert_eq!(ty, Some(TypeTag::String));
 
-    let (vis, mutab, temp, name, ty) = var_decl_fields(r#"temp(2, 0) val token: String = "TEK""#);
+    let (vis, mutab, temp, name, ty) = var_decl_fields(r#"temp(2, 0) val token: String = "ONCE""#);
     assert_eq!(vis, Visibility::Local);
     assert_eq!(mutab, Mutability::Val);
     assert_eq!(temp, Some(TempQuota { read: Some(2), write: Some(0) }));
     assert_eq!(name, "token");
     assert_eq!(ty, Some(TypeTag::String));
 
-    let (_, mutab, temp, name, _) = var_decl_fields("temp(3, _) var sayac: Number = 0");
+    let (_, mutab, temp, name, _) = var_decl_fields("temp(3, _) var counter: Number = 0");
     assert_eq!(mutab, Mutability::Var);
     assert_eq!(temp, Some(TempQuota { read: Some(3), write: None }));
-    assert_eq!(name, "sayac");
+    assert_eq!(name, "counter");
 
-    let (_, _, temp, name, _) = var_decl_fields(r#"temp(_, 2) var sadeceYaz: String = "A""#);
+    let (_, _, temp, name, _) = var_decl_fields(r#"temp(_, 2) var writeOnly: String = "A""#);
     assert_eq!(temp, Some(TempQuota { read: None, write: Some(2) }));
-    assert_eq!(name, "sadeceYaz");
+    assert_eq!(name, "writeOnly");
 
-    // `private`/`local`/`global` de kabul edilir.
+    // `private`/`local`/`global` are accepted too.
     let (vis, _, _, _, _) = var_decl_fields("temp(1, 1) private var a = 1");
     assert_eq!(vis, Visibility::Private);
     let (vis, _, _, _, _) = var_decl_fields("temp(1, 1) global var b = 1");
@@ -1046,9 +1046,9 @@ fn temp_declarations_four_forms() {
 #[test]
 fn temp_val_requires_zero_write() {
     let e = assert_syntax_err("temp(1, 1) val x = 0");
-    assert!(e.message.contains("0"), "mesaj: {}", e.message);
+    assert!(e.message.contains("0"), "message: {}", e.message);
     assert_syntax_err("temp(1, _) val x = 0");
-    // Gecerli olanlar:
+    // Valid ones:
     parse_ok("temp(1, 0) val x = 0");
     parse_ok("temp(1, 0) public val C = class { }");
     parse_ok("temp(1, _) var x = 0");
@@ -1065,7 +1065,7 @@ fn temp_quota_values_validation() {
     assert_syntax_err("temp(1, 2) var x");
     assert_syntax_err("temp(1, 2) var x = 1, 5");
     assert_syntax_err("temp(1, 2) function f() { }");
-    // `_` sadece kota konumunda; hedef olamaz.
+    // `_` is only allowed in quota position; it cannot be a target.
     assert_temp_err("temp.left(_)");
 }
 
@@ -1088,25 +1088,25 @@ fn temp_op_forms() {
     assert_eq!(eshape("temp.add(x, -1, 2)"), "(temp.add x (neg 1) 2)");
     assert_eq!(eshape("temp.set(x, _, _)"), "(temp.set x _ _)");
 
-    // ExprKind gercekten TempOp (GetMember+Call degil).
+    // The ExprKind really is TempOp (not GetMember+Call).
     match expr("temp.left(x)").kind {
         ExprKind::TempOp { op, target, args } => {
             assert_eq!(op, TempOpKind::Left);
             assert_eq!(ident_expr(&target), "x");
             assert!(args.is_empty());
         }
-        other => panic!("TempOp bekleniyordu: {:?}", other),
+        other => panic!("expected TempOp: {:?}", other),
     }
 }
 
 #[test]
 fn temp_op_result_usable_in_expression_and_member_chain() {
-    assert_eq!(eshape("temp.left(anahtar).read"), "(get (temp.left anahtar) read)");
+    assert_eq!(eshape("temp.left(key).read"), "(get (temp.left key) read)");
     assert_eq!(
-        eshape("\"left read=\" + toString(temp.left(anahtar).read)"),
-        "(+ \"left read=\" (call toString (get (temp.left anahtar) read)))"
+        eshape("\"left read=\" + toString(temp.left(key).read)"),
+        "(+ \"left read=\" (call toString (get (temp.left key) read)))"
     );
-    // `temp.left(x)` cagri argumani, kosul ve atama degeri olabilir.
+    // `temp.left(x)` can be a call argument, a condition and an assignment value.
     assert_eq!(eshape("f(temp.left(x))"), "(call f (temp.left x))");
     assert_eq!(eshape("temp.left(x).read > 0"), "(> (get (temp.left x) read) 0)");
     parse_ok("var r = temp.left(x).read");
@@ -1115,27 +1115,27 @@ fn temp_op_result_usable_in_expression_and_member_chain() {
 
 #[test]
 fn temp_op_argument_errors() {
-    // Hedef identifier degil => TempError.
+    // Target is not an identifier => TempError.
     assert_temp_err("temp.left(1)");
     assert_temp_err("temp.left(\"x\")");
     assert_temp_err("temp.lock(a.b)");
-    // Arity hatalari => TempError.
+    // Arity errors => TempError.
     assert_temp_err("temp.left()");
     assert_temp_err("temp.left(a, b)");
     assert_temp_err("temp.lock(a, b)");
     assert_temp_err("temp.set(a, 1)");
     assert_temp_err("temp.add(a)");
-    // Kota argumani tam sayi veya `_` degil => TempError.
+    // Quota argument is not an integer literal or `_` => TempError.
     assert_temp_err("temp.set(a, b, 1)");
     assert_temp_err("temp.set(a, 1.5, 1)");
     assert_temp_err("temp.add(a, 1, \"x\")");
     assert_temp_err("temp.set(a, 2 + 2, 1)");
-    // set/add ilk argumani da identifier olmali.
+    // The first argument of set/add must also be an identifier.
     assert_temp_err("temp.set(1, 2, 1)");
 }
 
 // ----------------------------------------------------------------------
-// Fonksiyonlar / closure / `{}` ayrımı
+// Functions / closure / `{}` distinction
 // ----------------------------------------------------------------------
 
 #[test]
@@ -1156,17 +1156,17 @@ fn named_function_typed_defaults_and_return() {
             assert_eq!(decl.body.len(), 1);
             assert!(matches!(decl.body[0].kind, StmtKind::Return(Some(_))));
         }
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
 
-    // Varsayilan degerli, tipsiz parametre.
+    // Untyped parameter with a default value.
     let s = first_stmt("function g(x = [1, 2]) { }");
     match s.kind {
         StmtKind::Function(decl) => {
             assert_eq!(decl.return_type, None);
             assert_eq!(shape(decl.params[0].default.as_ref().unwrap()), "[1 2]");
         }
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
 }
 
@@ -1181,10 +1181,10 @@ fn visibility_prefixes_on_functions() {
     ] {
         match first_stmt(src).kind {
             StmtKind::Function(d) => {
-                assert_eq!(d.visibility, vis, "kaynak: {}", src);
+                assert_eq!(d.visibility, vis, "source: {}", src);
                 assert_eq!(d.name, "f");
             }
-            other => panic!("Function bekleniyordu: {:?}", other),
+            other => panic!("expected Function: {:?}", other),
         }
     }
 }
@@ -1197,7 +1197,7 @@ fn anonymous_function_and_brace_closures() {
     );
     assert_eq!(eshape("{ return 1 }"), "(fn/0)");
 
-    // `{}` ifade konumunda 0 parametreli closure.
+    // `{}` in expression position is a 0-parameter closure.
     let s = first_stmt("var f = { return 1 }");
     match s.kind {
         StmtKind::VarDecl { init: Some(init), .. } => match init.kind {
@@ -1210,9 +1210,9 @@ fn anonymous_function_and_brace_closures() {
                 assert!(return_type.is_none());
                 assert_eq!(body.len(), 1);
             }
-            other => panic!("Function bekleniyordu: {:?}", other),
+            other => panic!("expected Function: {:?}", other),
         },
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
 
     assert_eq!(eshape("task.spawn({ return 1 })"), "(call (get task spawn) (fn/0))");
@@ -1220,11 +1220,11 @@ fn anonymous_function_and_brace_closures() {
     assert_eq!(eshape("f({ })"), "(call f (fn/0))");
     match first_stmt("return { return 1 }").kind {
         StmtKind::Return(Some(e)) => assert_eq!(shape(&e), "(fn/0)"),
-        other => panic!("Return bekleniyordu: {:?}", other),
+        other => panic!("expected Return: {:?}", other),
     }
-    // Ternary dali ifade konumu -> closure.
+    // A ternary branch in expression position -> closure.
     assert_eq!(eshape("a ? { } : { }"), "(?: a (fn/0) (fn/0))");
-    // Kontrol kelimeleri arkasindaki `{` bloktur.
+    // A `{` after a control keyword is a block.
     assert!(matches!(
         first_stmt("if x { y() }").kind,
         StmtKind::If { .. }
@@ -1233,7 +1233,7 @@ fn anonymous_function_and_brace_closures() {
 
 #[test]
 fn function_body_scoping_of_break_context() {
-    // Dongu icindeki isimli fonksiyonda `break` gecersiz; disaridaki dongu devam eder.
+    // `break` inside a named function within a loop is invalid; the outer loop continues.
     assert_syntax_err("while x { function f() { continue } }");
     parse_ok("while x { function f() { return } continue }");
 }
@@ -1243,24 +1243,24 @@ fn function_body_scoping_of_break_context() {
 // ----------------------------------------------------------------------
 
 #[test]
-fn class_oyuncu_members() {
+fn class_player_members() {
     let s = first_stmt(
-        r#"public val Oyuncu = class {
-            public var ad: String = "Isimsiz"
-            private var can: Number = 100
+        r#"public val Player = class {
+            public var name: String = "Anonymous"
+            private var health: Number = 100
 
-            public function init(ad: String, can: Number) {
-                self.ad = ad
-                self.can = can
+            public function init(name: String, health: Number) {
+                self.name = name
+                self.health = health
             }
 
-            public function hasarAl(m: Number) {
-                self.can = self.can - m
-                if self.can < 0 { self.can = 0 }
+            public function takeDamage(m: Number) {
+                self.health = self.health - m
+                if self.health < 0 { self.health = 0 }
             }
 
-            public function canOku(): Number {
-                return self.can
+            public function getHealth(): Number {
+                return self.health
             }
         }"#,
     );
@@ -1276,7 +1276,7 @@ fn class_oyuncu_members() {
             assert_eq!(visibility, Visibility::Public);
             assert_eq!(mutability, Mutability::Val);
             assert!(temp.is_none());
-            assert_eq!(name, "Oyuncu");
+            assert_eq!(name, "Player");
             assert_eq!(ty, None);
             match init.unwrap().kind {
                 ExprKind::Class(members) => {
@@ -1291,11 +1291,11 @@ fn class_oyuncu_members() {
                         } => {
                             assert_eq!(*visibility, Visibility::Public);
                             assert_eq!(*mutability, Mutability::Var);
-                            assert_eq!(name, "ad");
+                            assert_eq!(name, "name");
                             assert_eq!(*ty, Some(TypeTag::String));
-                            assert_eq!(shape(init), "\"Isimsiz\"");
+                            assert_eq!(shape(init), "\"Anonymous\"");
                         }
-                        other => panic!("Field bekleniyordu: {:?}", other),
+                        other => panic!("expected Field: {:?}", other),
                     }
                     match &members[1] {
                         ClassMember::Field {
@@ -1305,10 +1305,10 @@ fn class_oyuncu_members() {
                             ..
                         } => {
                             assert_eq!(*visibility, Visibility::Private);
-                            assert_eq!(name, "can");
+                            assert_eq!(name, "health");
                             assert_eq!(*ty, Some(TypeTag::Number));
                         }
-                        other => panic!("Field bekleniyordu: {:?}", other),
+                        other => panic!("expected Field: {:?}", other),
                     }
                     match &members[4] {
                         ClassMember::Method {
@@ -1319,25 +1319,25 @@ fn class_oyuncu_members() {
                             body,
                         } => {
                             assert_eq!(*visibility, Visibility::Public);
-                            assert_eq!(name, "canOku");
+                            assert_eq!(name, "getHealth");
                             assert!(params.is_empty());
                             assert_eq!(*return_type, Some(TypeTag::Number));
                             assert_eq!(body.len(), 1);
                         }
-                        other => panic!("Method bekleniyordu: {:?}", other),
+                        other => panic!("expected Method: {:?}", other),
                     }
                 }
-                other => panic!("Class bekleniyordu: {:?}", other),
+                other => panic!("expected Class: {:?}", other),
             }
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
 }
 
 #[test]
 fn class_rejects_local_and_global_members() {
     let e = assert_syntax_err("var C = class { local var x = 1 }");
-    assert!(e.message.contains("public"), "mesaj: {}", e.message);
+    assert!(e.message.contains("public"), "message: {}", e.message);
     assert_syntax_err("var C = class { global var x = 1 }");
     assert_syntax_err("var C = class { local function f() {} }");
     assert_syntax_err("var C = class { global function f() {} }");
@@ -1345,13 +1345,13 @@ fn class_rejects_local_and_global_members() {
 
 #[test]
 fn class_rejects_field_level_temp() {
-    // S-2 / SPEC §14.1: class govdesinde alan duzeyinde temp(...) bildirimi yasak.
+    // S-2 / SPEC §14.1: field-level temp(...) declarations inside a class body are forbidden.
     assert_syntax_err("var C = class { temp(1, 0) val x = 1 }");
     assert_syntax_err("var C = class { public temp(1, 0) val x = 1 }");
     assert_syntax_err("var C = class { private temp(1, 0) var x = 1 }");
     assert_syntax_err("var C = class { public var x = 1\n temp(1, 0) val y = 2 }");
-    // Ancak alan baslaticisinda disaridaki bir temp'e `temp.*` cagrisi sozdizimsel olarak gecerlidir;
-    // hedefin gercekten temp olup olmadigini `temp_check` denetler (engine_tests).
+    // However, a `temp.*` call on an outer temp inside a field initializer is syntactically valid;
+    // `temp_check` verifies whether the target is really a temp (engine_tests).
     parse_ok("var C = class { public var x = temp.left(y).read }");
 }
 
@@ -1360,7 +1360,7 @@ fn class_requires_member_visibility() {
     assert_syntax_err("var C = class { var x = 1 }");
     assert_syntax_err("var C = class { function f() {} }");
     assert_syntax_err("var C = class { 1 }");
-    // Alan baslaticisi zorunlu.
+    // A field initializer is required.
     assert_syntax_err("var C = class { public var x }");
     parse_ok("var C = class { public val x = 1 }");
     parse_ok("var C = class { private function f() { temp(1, 1) var t = 0; return t } }");
@@ -1369,7 +1369,7 @@ fn class_requires_member_visibility() {
 #[test]
 fn class_inheritance_is_syntax_error() {
     let e = assert_syntax_err("var C = class(Parent) { }");
-    assert!(e.message.contains("Kalitim") || e.message.contains("v0.1"), "mesaj: {}", e.message);
+    assert!(e.message.contains("Inheritance") || e.message.contains("v0.1"), "message: {}", e.message);
     assert_syntax_err("var C = class (Parent) { }");
 }
 
@@ -1397,14 +1397,14 @@ fn try_catch_requires_name() {
             assert_eq!(catch_name, "err");
             assert_eq!(catch_body.len(), 1);
         }
-        other => panic!("Try bekleniyordu: {:?}", other),
+        other => panic!("expected Try: {:?}", other),
     }
 
     assert_syntax_err("try { } catch { }");
     assert_syntax_err("try { } catch err");
     assert_syntax_err("try { } err { }");
     assert_syntax_err("try { } catch 1 { }");
-    // try/catch icindeki break disaridaki donguye baglanir.
+    // break inside try/catch binds to the outer loop.
     parse_ok("while x { try { break } catch e { continue } }");
 }
 
@@ -1415,41 +1415,41 @@ fn import_forms() {
         StmtKind::VarDecl { init: Some(init), .. } => {
             assert_eq!(shape(&init), "(import \"math_util.lull\")");
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
     assert_eq!(eshape("import(path + \".lull\")"), "(import (+ path \".lull\"))");
     assert_syntax_err("import()");
     assert_syntax_err("import");
-    // `import` anahtar kelimedir, degisken adi olamaz.
+    // `import` is a keyword and cannot be a variable name.
     assert_syntax_err("var import = 1");
 }
 
 // ----------------------------------------------------------------------
-// var/val, görünürlük, atama/güncelleme, return
+// var/val, visibility, assignment/update, return
 // ----------------------------------------------------------------------
 
 #[test]
 fn var_val_declaration_rules() {
-    // init zorunlu
+    // init is required
     assert_syntax_err("var x");
     assert_syntax_err("val x");
     assert_syntax_err("var x: Number");
-    // tek isim
+    // single name
     assert_syntax_err("var x = 1, y = 2");
     assert_syntax_err("var x, y = 1");
     assert_syntax_err("val x = 1, 5");
-    // bilinmeyen tip
-    let e = assert_syntax_err("var x: Sayi = 1");
-    assert!(e.message.contains("Sayi"), "mesaj: {}", e.message);
-    // gecerli formlar
+    // unknown type
+    let e = assert_syntax_err("var x: Bogus = 1");
+    assert!(e.message.contains("Bogus"), "message: {}", e.message);
+    // valid forms
     let (vis, mutab, temp, name, ty) = var_decl_fields(r#"var x: String = "z""#);
     assert_eq!((vis, mutab, temp, name, ty), (Visibility::Local, Mutability::Var, None, "x".into(), Some(TypeTag::String)));
     let (_, mutab, _, _, ty) = var_decl_fields("val y: Number = 0");
     assert_eq!(mutab, Mutability::Val);
     assert_eq!(ty, Some(TypeTag::Number));
-    let (_, _, _, _, ty) = var_decl_fields("var sade = 42");
+    let (_, _, _, _, ty) = var_decl_fields("var plain = 42");
     assert_eq!(ty, None);
-    // Tum tipler
+    // All types
     for (name, tag) in [
         ("Number", TypeTag::Number),
         ("String", TypeTag::String),
@@ -1465,7 +1465,7 @@ fn var_val_declaration_rules() {
     ] {
         let src = format!("var x: {} = nil", name);
         let (_, _, _, _, ty) = var_decl_fields(&src);
-        assert_eq!(ty, Some(tag), "tip: {}", name);
+        assert_eq!(ty, Some(tag), "type: {}", name);
     }
 }
 
@@ -1480,9 +1480,9 @@ fn visibility_aliases_at_file_and_function_scope() {
         ("val a = 1", Visibility::Local),
     ] {
         let (v, _, _, _, _) = var_decl_fields(src);
-        assert_eq!(v, vis, "kaynak: {}", src);
+        assert_eq!(v, vis, "source: {}", src);
     }
-    // Fonksiyon govdesinde de gecerli.
+    // Also valid inside a function body.
     match first_stmt("function f() { local var a = 1 global var b = 2 private val c = 3 public val d = 4 }").kind {
         StmtKind::Function(d) => {
             assert_eq!(d.body.len(), 4);
@@ -1495,7 +1495,7 @@ fn visibility_aliases_at_file_and_function_scope() {
                 other => panic!("{:?}", other),
             }
         }
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
 }
 
@@ -1513,50 +1513,50 @@ fn assignments_and_updates() {
         let s = first_stmt(src);
         match s.kind {
             StmtKind::Assign { target, op: got, value } => {
-                assert_eq!(ident_expr(&target), "x", "kaynak: {}", src);
-                assert_eq!(got, op, "kaynak: {}", src);
-                assert_eq!(shape(&value), rhs, "kaynak: {}", src);
+                assert_eq!(ident_expr(&target), "x", "source: {}", src);
+                assert_eq!(got, op, "source: {}", src);
+                assert_eq!(shape(&value), rhs, "source: {}", src);
             }
-            other => panic!("Assign bekleniyordu ({}): {:?}", src, other),
+            other => panic!("expected Assign ({}): {:?}", src, other),
         }
     }
 
-    // Uye erisimi hedefleri
-    let s = first_stmt("veri.(1) = \"B\"");
+    // Member access targets
+    let s = first_stmt("data.(1) = \"B\"");
     match s.kind {
         StmtKind::Assign { target, op, value } => {
             assert_eq!(op, AssignOp::Assign);
-            assert_eq!(shape(&target), "(geti veri 1)");
+            assert_eq!(shape(&target), "(geti data 1)");
             assert_eq!(shape(&value), "\"B\"");
         }
-        other => panic!("Assign bekleniyordu: {:?}", other),
+        other => panic!("expected Assign: {:?}", other),
     }
-    let s = first_stmt("veri.ad = \"lull 0.1\"");
+    let s = first_stmt("data.name = \"lull 0.1\"");
     assert!(matches!(s.kind, StmtKind::Assign { .. }));
-    let s = first_stmt("self.can = self.can - m");
+    let s = first_stmt("self.health = self.health - m");
     match s.kind {
         StmtKind::Assign { target, value, .. } => {
-            assert_eq!(shape(&target), "(get self can)");
-            assert_eq!(shape(&value), "(- (get self can) m)");
+            assert_eq!(shape(&target), "(get self health)");
+            assert_eq!(shape(&value), "(- (get self health) m)");
         }
-        other => panic!("Assign bekleniyordu: {:?}", other),
+        other => panic!("expected Assign: {:?}", other),
     }
 
-    let s = first_stmt("tur++");
+    let s = first_stmt("rounds++");
     match s.kind {
         StmtKind::Update { target, inc } => {
-            assert_eq!(ident_expr(&target), "tur");
+            assert_eq!(ident_expr(&target), "rounds");
             assert!(inc);
         }
-        other => panic!("Update bekleniyordu: {:?}", other),
+        other => panic!("expected Update: {:?}", other),
     }
-    let s = first_stmt("veri.ad--");
+    let s = first_stmt("data.name--");
     match s.kind {
         StmtKind::Update { target, inc } => {
-            assert_eq!(shape(&target), "(get veri ad)");
+            assert_eq!(shape(&target), "(get data name)");
             assert!(!inc);
         }
-        other => panic!("Update bekleniyordu: {:?}", other),
+        other => panic!("expected Update: {:?}", other),
     }
 }
 
@@ -1569,9 +1569,9 @@ fn invalid_assignment_targets() {
     assert_syntax_err("a + b = 1");
     assert_syntax_err("nil++");
     assert_syntax_err("f()++");
-    // Zincirleme atama statement degil.
+    // Chained assignment is not a statement.
     assert_syntax_err("a = b = c");
-    // Update sonrasi ayni satirda ifade olamaz.
+    // No expression may follow an update on the same line.
     assert_syntax_err("x++ y");
     parse_ok("x++\ny");
 }
@@ -1580,16 +1580,16 @@ fn invalid_assignment_targets() {
 fn return_forms() {
     match first_stmt("function f() { return }").kind {
         StmtKind::Function(d) => assert!(matches!(d.body[0].kind, StmtKind::Return(None))),
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
     match first_stmt("function f() { return 1 + 2 }").kind {
         StmtKind::Function(d) => match &d.body[0].kind {
             StmtKind::Return(Some(e)) => assert_eq!(shape(e), "(+ 1 2)"),
-            other => panic!("Return bekleniyordu: {:?}", other),
+            other => panic!("expected Return: {:?}", other),
         },
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
-    // Newline sonrasi deger degerstir.
+    // A value after a newline is a different statement.
     let prog = parse_ok("function f() {\n return\n x()\n}");
     match &prog.items[0].kind {
         StmtKind::Function(d) => {
@@ -1597,12 +1597,12 @@ fn return_forms() {
             assert!(matches!(d.body[0].kind, StmtKind::Return(None)));
             assert!(matches!(d.body[1].kind, StmtKind::Expr(_)));
         }
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
-    // `}` hemen gelirse degersiz.
+    // If `}` comes immediately, there is no value.
     match first_stmt("function f() { return }").kind {
         StmtKind::Function(d) => assert!(matches!(d.body[0].kind, StmtKind::Return(None))),
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
 }
 
@@ -1612,13 +1612,13 @@ fn semicolons_and_empty_statements_skipped() {
     assert_eq!(prog.items.len(), 2);
     let prog = parse_ok("");
     assert!(prog.items.is_empty());
-    let prog = parse_ok("# sadece yorum\n#[[ blok ]]");
+    let prog = parse_ok("# only a comment\n#[[ block ]]");
     assert!(prog.items.is_empty());
 }
 
 #[test]
 fn underscore_is_ident_in_expressions() {
-    // `_` ifade konumunda Ident("_") olarak temsil edilir (AST dokumantasyonu).
+    // `_` in expression position is represented as Ident("_") (AST documentation).
     assert_eq!(eshape("_"), "_");
     parse_ok("var x = _");
 }
@@ -1640,12 +1640,12 @@ fn nested_blocks_and_if_elseif_else() {
             assert_eq!(shape(&elifs[1].0), "e");
             assert!(else_block.is_some());
         }
-        other => panic!("If bekleniyordu: {:?}", other),
+        other => panic!("expected If: {:?}", other),
     }
-    // else yoksa None.
+    // Without else it is None.
     match first_stmt("if a { b() }").kind {
         StmtKind::If { else_block, .. } => assert!(else_block.is_none()),
-        other => panic!("If bekleniyordu: {:?}", other),
+        other => panic!("expected If: {:?}", other),
     }
 }
 
@@ -1668,7 +1668,7 @@ fn nested_control_blocks_parse() {
 }
 
 // ----------------------------------------------------------------------
-// Örnek dosyalar
+// Example files
 // ----------------------------------------------------------------------
 
 #[test]
@@ -1682,23 +1682,23 @@ fn examples_parse() {
     match &math.items[0].kind {
         StmtKind::Function(d) => {
             assert_eq!(d.visibility, Visibility::Public);
-            assert_eq!(d.name, "topla");
+            assert_eq!(d.name, "add");
             assert_eq!(d.return_type, Some(TypeTag::Number));
         }
-        other => panic!("Function bekleniyordu: {:?}", other),
+        other => panic!("expected Function: {:?}", other),
     }
     match &math.items[1].kind {
         StmtKind::VarDecl { visibility, name, .. } => {
             assert_eq!(*visibility, Visibility::Private);
-            assert_eq!(name, "gizliCarpan");
+            assert_eq!(name, "hiddenFactor");
         }
-        other => panic!("VarDecl bekleniyordu: {:?}", other),
+        other => panic!("expected VarDecl: {:?}", other),
     }
 }
 
 #[test]
 fn parse_accepts_token_slice_directly() {
-    // `parse(source_name, &tokens)` dogrudan kullanilabilir.
+    // `parse(source_name, &tokens)` can be used directly.
     let toks = lull_core::lex("var x = 1 + 2", "direct.lull").unwrap();
     let prog = lull_core::parse("direct.lull", &toks).unwrap();
     assert_eq!(prog.items.len(), 1);
@@ -1706,11 +1706,11 @@ fn parse_accepts_token_slice_directly() {
 
 #[test]
 fn error_messages_have_line_and_col() {
-    let e = assert_syntax_err("var x = 1\nvar y = veri.0\n");
+    let e = assert_syntax_err("var x = 1\nvar y = data.0\n");
     assert_eq!(e.line, Some(2));
     assert!(e.col.is_some());
     let e = assert_temp_err("temp.left(1)");
     assert_eq!(e.line, Some(1));
-    // Konum gecersiz argumanin baslangicidir (`temp.left(|1)`).
+    // The position is the start of the invalid argument (`temp.left(|1)`).
     assert_eq!(e.col, Some(11));
 }

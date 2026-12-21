@@ -1,7 +1,7 @@
-//! `lull` komut satırı arayüzü.
+//! `lull` command-line interface.
 //!
-//! `lull check <dosya.lull>`, `lull disasm <dosya.lull>`,
-//! `lull run <dosya.lull>` (`StdHost` ile) ve `lull repl`.
+//! `lull check <file.lull>`, `lull disasm <file.lull>`,
+//! `lull run <file.lull>` (with `StdHost`) and `lull repl`.
 
 mod host;
 mod repl;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use host::StdHost;
 use lull_core::Engine;
 
-const USAGE: &str = "Kullanim: lull <komut> <dosya.lull>\nKomutlar: check, run, repl, disasm";
+const USAGE: &str = "Usage: lull <command> <file.lull>\nCommands: check, run, repl, disasm";
 
 fn usage_error() -> ExitCode {
     eprintln!("{}", USAGE);
@@ -23,7 +23,7 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
     match std::fs::read_to_string(path) {
         Ok(s) => Ok(s),
         Err(e) => {
-            eprintln!("Dosya okunamadi: {}: {}", path, e);
+            eprintln!("Could not read file: {}: {}", path, e);
             Err(ExitCode::from(1))
         }
     }
@@ -31,7 +31,7 @@ fn read_source(path: &str) -> Result<String, ExitCode> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // Kisayol: `lull dosya.lull` -> `lull run dosya.lull`.
+    // Shorthand: `lull file.lull` -> `lull run file.lull`.
     let args = match args.as_slice() {
         [first] if first.to_ascii_lowercase().ends_with(".lull") => {
             vec!["run".to_string(), first.clone()]
@@ -108,7 +108,7 @@ fn main() -> ExitCode {
             repl::run()
         }
         _ => {
-            eprintln!("lull: bilinmeyen komut: {}", cmd);
+            eprintln!("lull: unknown command: {}", cmd);
             usage_error()
         }
     }

@@ -1,93 +1,93 @@
 {
-  "Fonksiyon": {
+  "Function": {
     "prefix": "fn",
     "body": [
-      "${1|public,local|} function ${2:ad}(${3}) {",
+      "${1|public,local|} function ${2:name}(${3}) {",
       "    $0",
       "}"
     ],
-    "description": "Fonksiyon tanimi"
+    "description": "Function declaration"
   },
-  "Sinif": {
+  "Class": {
     "prefix": "class",
     "body": [
-      "${1|public,local|} val ${2:Ad} = class {",
-      "    public var ${3:alan}: ${4:Number} = ${5:0}",
+      "${1|public,local|} val ${2:Name} = class {",
+      "    public var ${3:field}: ${4:Number} = ${5:0}",
       "",
       "    public function init(${6}) {",
       "        $0",
       "    }",
       "}"
     ],
-    "description": "Sinif tanimi"
+    "description": "Class declaration"
   },
-  "For dongusu": {
+  "For loop": {
     "prefix": "for",
     "body": [
       "for ${1:i} = 0, ${1:i} < ${2:n}, ${1:i}++ {",
       "    $0",
       "}"
     ],
-    "description": "For-c dongusu"
+    "description": "For-c loop"
   },
   "For-in pairs": {
     "prefix": "forin",
     "body": [
-      "for ${1:k}, ${2:v} in pairs(${3:tablo}) {",
+      "for ${1:k}, ${2:v} in pairs(${3:table}) {",
       "    $0",
       "}"
     ],
-    "description": "Tabloda pairs ile gezinme"
+    "description": "Iterate a table with pairs"
   },
   "If": {
     "prefix": "if",
     "body": [
-      "if ${1:kosul} {",
+      "if ${1:condition} {",
       "    $0",
       "}"
     ],
-    "description": "If blogu"
+    "description": "If block"
   },
   "Elseif": {
     "prefix": "elseif",
     "body": [
-      "elseif ${1:kosul} {",
+      "elseif ${1:condition} {",
       "    $0",
       "}"
     ],
-    "description": "Elseif blogu"
+    "description": "Elseif block"
   },
-  "While dongusu": {
+  "While loop": {
     "prefix": "while",
     "body": [
-      "while ${1:kosul} {",
+      "while ${1:condition} {",
       "    $0",
       "}"
     ],
-    "description": "While dongusu"
+    "description": "While loop"
   },
-  "Loop gecikmeli": {
+  "Delayed loop": {
     "prefix": "loopdelay",
     "body": [
       "loop(${1:1000}) {",
       "    $0",
       "}"
     ],
-    "description": "Gecikmeli loop (mikrosaniye)"
+    "description": "Delayed loop (microseconds)"
   },
   "Repeat-until": {
     "prefix": "repeat",
     "body": [
       "repeat {",
       "    $0",
-      "} until ${1:kosul}"
+      "} until ${1:condition}"
     ],
-    "description": "Repeat-until dongusu"
+    "description": "Repeat-until loop"
   },
   "Switch": {
     "prefix": "switch",
     "body": [
-      "switch ${1:deger} {",
+      "switch ${1:value} {",
       "    case ${2:1} {",
       "        $0",
       "    }",
@@ -95,7 +95,7 @@
       "    }",
       "}"
     ],
-    "description": "Switch blogu"
+    "description": "Switch block"
   },
   "Try-catch": {
     "prefix": "try",
@@ -106,13 +106,13 @@
       "    print(${1:err}.kind + \": \" + ${1:err}.message)",
       "}"
     ],
-    "description": "Try-catch blogu"
+    "description": "Try-catch block"
   },
-  "Temp degisken": {
+  "Temp variable": {
     "prefix": "tempvar",
     "body": [
-      "temp(${1:okuma}, ${2:yazma}) var ${3:ad} = ${4:deger}"
+      "temp(${1:read}, ${2:write}) var ${3:name} = ${4:value}"
     ],
-    "description": "Kotali temp degisken"
+    "description": "Quota-limited temp variable"
   }
 }

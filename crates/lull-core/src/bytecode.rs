@@ -1,15 +1,15 @@
-//! `lull` bytecode tanımları: opcode, sabit, chunk ve fonksiyon prototipi.
+//! `lull` bytecode definitions: opcodes, constants, chunks, and function prototypes.
 //!
-//! `Jump*` operandları **mutlak opcode indeksidir** (`code[ip]`).
+//! `Jump*` operands are **absolute opcode indices** (`code[ip]`).
 
 use std::sync::Arc;
 
 use crate::ast::TypeTag;
 
-/// Sanal makine komutları.
+/// Virtual machine instructions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpCode {
-    // --- Sabitler / yığın ---
+    // --- Constants / stack ---
     Const(u32),
     Nil,
     True,
@@ -17,13 +17,13 @@ pub enum OpCode {
     Pop,
     Dup,
 
-    // --- Yerel değişkenler ---
+    // --- Local variables ---
     GetLocal(u16),
     SetLocal(u16),
-    /// Yığın tepesindeki değeri paylaşımlı hücreye sarar (yakalanan local).
+    /// Wraps the top of the stack in a shared cell (a captured local).
     MakeCell,
 
-    // --- Global değişkenler ---
+    // --- Global variables ---
     GetGlobal(u32),
     SetGlobal(u32),
     DeclGlobal {
@@ -35,7 +35,7 @@ pub enum OpCode {
         type_tag: Option<TypeTag>,
     },
 
-    // --- Aritmetik / mantık ---
+    // --- Arithmetic / logic ---
     Add,
     Sub,
     Mul,
@@ -51,15 +51,15 @@ pub enum OpCode {
     Gt,
     Ge,
 
-    // --- Akış ---
+    // --- Control flow ---
     Jump(u32),
     JumpIfFalse(u32),
     JumpIfFalseKeep(u32),
     JumpIfTrueKeep(u32),
-    /// Yığın tepesindeki değer `nil` DEĞİLSE atlar (değeri yığında bırakır).
+    /// Jumps if the top of the stack is NOT `nil` (leaves the value on the stack).
     JumpIfNotNil(u32),
 
-    // --- Tablo ---
+    // --- Tables ---
     NewTable,
     TableAppend,
     TableSetConst(u32),
@@ -69,7 +69,7 @@ pub enum OpCode {
     GetIndex,
     SetIndex,
 
-    // --- temp (Erişim Kotası) ---
+    // --- temp (access quota) ---
     InitTemp(u32),
     CheckTempMutable(u32),
     GetTemp(u32),
@@ -79,21 +79,21 @@ pub enum OpCode {
     TempAdd(u32),
     TempLock(u32),
 
-    // --- Yineleyici ---
+    // --- Iterator ---
     IterNew,
     IterNext(u32),
 
-    // --- Fonksiyon / closure / sınıf ---
-    /// `constants[idx]` bir `Constant::Function` prototipidir; güncel çerçevenin
-    /// upvalue tanımlarına göre hücreleri yakalayıp closure üretir.
+    // --- Functions / closures / classes ---
+    /// `constants[idx]` is a `Constant::Function` prototype; captures cells according to
+    /// the current frame's upvalue descriptors and produces a closure.
     MakeClosure(u32),
     GetUpvalue(u16),
     SetUpvalue(u16),
-    /// `constants[idx]` bir `Constant::Class` tanımıdır; yığındaki üye
-    /// closure'larını (alan başlatıcılar + metotlar) tüketip `Class` üretir.
+    /// `constants[idx]` is a `Constant::Class` definition; consumes the member closures
+    /// on the stack (field initializers + methods) and produces a `Class`.
     MakeClass(u32),
 
-    // --- Çağrı / dönüş / döngü / hata ---
+    // --- Call / return / loop / error ---
     Call(u16),
     Return,
     LoopDelay(u16),
@@ -101,14 +101,14 @@ pub enum OpCode {
     PopTry,
     Import,
 
-    // --- Opsiyonel tip kontrolü (değeri tüketmeden yığın tepesini denetler) ---
+    // --- Optional type check (inspects the top of the stack without consuming it) ---
     CheckType(TypeTag),
-    /// `val` yerel değişkene atama denemesi: her zaman `MutabilityError` verir.
+    /// Attempt to assign to a `val` local variable: always raises `MutabilityError`.
     ThrowVal,
 }
 
 impl OpCode {
-    /// Disassembler ve hata ayıklama için mnemonic adı.
+    /// Mnemonic name for the disassembler and debugging.
     pub fn mnemonic(&self) -> &'static str {
         match self {
             OpCode::Const(_) => "CONST",
@@ -176,9 +176,9 @@ impl OpCode {
     }
 }
 
-/// Sabit havuzu elemanı.
+/// Constant pool entry.
 ///
-/// Thread paylaşımı için `String`, fonksiyon ve sınıf tanımları `Arc` taşır.
+/// For thread sharing, `String`, function, and class definitions carry `Arc`.
 #[derive(Debug, Clone)]
 pub enum Constant {
     Number(f64),
@@ -200,7 +200,7 @@ impl PartialEq for Constant {
 }
 
 impl Constant {
-    /// Disassembler önizlemesi.
+    /// Preview for the disassembler.
     pub fn preview(&self) -> String {
         match self {
             Constant::Number(n) => crate::value::format_number(*n),
@@ -219,12 +219,12 @@ impl Constant {
     }
 }
 
-/// Tek fonksiyon gövdesine ait kod + sabitler + satır/sütun tablosu.
+/// Code, constants, and line/column table for a single function body.
 #[derive(Debug, Clone, Default)]
 pub struct Chunk {
     pub code: Vec<OpCode>,
     pub constants: Vec<Constant>,
-    /// `code` ile aynı uzunlukta: `(satır, sütun)` (1 tabanlı).
+    /// Same length as `code`: `(line, column)` (1-based).
     pub lines: Vec<(u32, u32)>,
 }
 
@@ -249,16 +249,16 @@ impl Chunk {
     }
 }
 
-/// Yerel slot bayrakları (`val` / tip etiketi / hücre).
+/// Local slot flags (`val` / type tag / cell).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LocalFlag {
     pub is_val: bool,
     pub type_tag: Option<TypeTag>,
-    /// Slot değeri `Value::Cell` olarak tutulur (closure tarafından yakalandı).
+    /// The slot value is stored as a `Value::Cell` (captured by a closure).
     pub is_cell: bool,
 }
 
-/// `temp` yerel slot bilgisi.
+/// `temp` local slot information.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TempInfo {
     pub name: Arc<str>,
@@ -268,23 +268,23 @@ pub struct TempInfo {
     pub is_val: bool,
 }
 
-/// `temp` opcode operandı: yerel temp bilgisi veya global ad sabiti.
+/// `temp` opcode operand: local temp info or a global name constant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TempRef {
     /// `temp_infos[idx]` → `frame.temps[slot]`.
     FrameTemp(u16),
-    /// `constants[const_idx]` global adı → `env.global_temps[name]`
+    /// `constants[const_idx]` global name → `env.global_temps[name]`
     GlobalTemp(u32),
 }
 
-/// Upvalue kaynağı: kapsayan çerçevenin local slotu veya upvalue'su.
+/// Upvalue source: a local slot of the enclosing frame or one of its upvalues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpvalueSource {
     ParentLocal(u16),
     ParentUpvalue(u16),
 }
 
-/// Upvalue tanımı (closure oluşturulurken hücre yakalanır).
+/// Upvalue descriptor (the cell is captured when the closure is created).
 #[derive(Debug, Clone)]
 pub struct UpvalueDesc {
     pub source: UpvalueSource,
@@ -293,7 +293,7 @@ pub struct UpvalueDesc {
     pub type_tag: Option<TypeTag>,
 }
 
-/// Sınıf alanı tanımı (derleme zamanı meta verisi).
+/// Class field definition (compile-time metadata).
 #[derive(Debug, Clone)]
 pub struct ClassFieldDef {
     pub name: Arc<str>,
@@ -302,14 +302,14 @@ pub struct ClassFieldDef {
     pub type_tag: Option<TypeTag>,
 }
 
-/// Sınıf metodu tanımı (derleme zamanı meta verisi).
+/// Class method definition (compile-time metadata).
 #[derive(Debug, Clone)]
 pub struct ClassMethodDef {
     pub name: Arc<str>,
     pub is_public: bool,
 }
 
-/// `Constant::Class` içeriği.
+/// Contents of `Constant::Class`.
 #[derive(Debug, Clone)]
 pub struct ClassDef {
     pub name: Arc<str>,
@@ -317,14 +317,14 @@ pub struct ClassDef {
     pub methods: Vec<ClassMethodDef>,
 }
 
-/// Derlenmiş fonksiyon (ana program, closure, metot, alan başlatıcı).
+/// Compiled function (main program, closure, method, field initializer).
 #[derive(Debug, Clone)]
 pub struct FunctionProto {
     pub name: Arc<str>,
     pub source_name: Arc<str>,
-    /// Toplam parametre sayısı (metotta `self` hariç).
+    /// Total parameter count (excluding `self` for methods).
     pub arity: u8,
-    /// Varsayılanı olmayan zorunlu parametre sayısı.
+    /// Number of required parameters that have no default.
     pub min_arity: u8,
     pub param_names: Vec<Arc<str>>,
     pub has_defaults: bool,
@@ -334,23 +334,23 @@ pub struct FunctionProto {
     pub local_flags: Vec<LocalFlag>,
     pub temp_infos: Vec<TempInfo>,
     pub temp_refs: Vec<TempRef>,
-    /// Closure oluşturulurken yakalanacak hücreler.
+    /// Cells to capture when the closure is created.
     pub upvalues: Vec<UpvalueDesc>,
-    /// Modül üst düzeyi `public`/`global` dışa aktarım adları.
+    /// Names exported from the module top level via `public`/`global`.
     pub exports: Vec<Arc<str>>,
-    /// Gövdede (herhangi bir yerde) açık `return` var mı? (Modül sonucu için.)
+    /// Is there an explicit `return` anywhere in the body? (Used for the module result.)
     pub has_explicit_return: bool,
-    /// Metot/alan başlatıcının ait olduğu sınıfın adı (private erişim bağlamı).
+    /// Name of the class a method/field initializer belongs to (private access context).
     pub owner_class: Option<Arc<str>>,
 }
 
 impl FunctionProto {
-    /// `temp_refs[tid]` güvenli erişim.
+    /// Safe access to `temp_refs[tid]`.
     pub fn temp_ref(&self, tid: u32) -> Option<TempRef> {
         self.temp_refs.get(tid as usize).copied()
     }
 
-    /// Global adı sabitini okur.
+    /// Reads the global name constant.
     pub fn global_name(&self, const_idx: u32) -> Option<Arc<str>> {
         match self.chunk.constants.get(const_idx as usize) {
             Some(Constant::String(s)) => Some(s.clone()),

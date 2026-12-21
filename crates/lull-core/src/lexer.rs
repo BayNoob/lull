@@ -1,16 +1,16 @@
-//! `lull` lexer: kaynak metni token akışına çevirir (SPEC §2).
+//! `lull` lexer: turns source text into a token stream (SPEC §2).
 
 use crate::error::{ErrorKind, LullError};
 use crate::token::{Token, TokenKind};
 
-/// Kaynağı token'lara ayırır. Dönen vektör her zaman `TokenKind::Eof` ile biter.
+/// Splits source into tokens. The returned vector always ends with `TokenKind::Eof`.
 ///
-/// - Satır/sütun 1 tabanlıdır.
-/// - `newline_before`, tokendan önce en az bir satır sonu (ya da dosya başı) olduğunu söyler.
-/// - `#` + hemen `[[` => `]]`'a kadar blok yorum (iç içe geçmez); diğer `#` satır sonuna kadar.
+/// - Lines/columns are 1-based.
+/// - `newline_before` tells whether there was at least one newline (or the start of the file) before the token.
+/// - `#` immediately followed by `[[` => block comment up to `]]` (does not nest); any other `#` runs to end of line.
 pub fn lex(source: &str, _source_name: &str) -> Result<Vec<Token>, LullError> {
     let chars: Vec<char> = source.chars().collect();
-    // UTF-8 BOM (U+FEFF) dosya başında gelirse sıfır genişlikli olarak atlanır.
+    // A UTF-8 BOM (U+FEFF) at the start of the file is skipped as zero-width.
     let start = if chars.first() == Some(&'\u{FEFF}') { 1 } else { 0 };
     let mut lx = Lexer {
         chars: &chars,
@@ -60,7 +60,7 @@ impl<'a> Lexer<'a> {
         LullError::at(ErrorKind::SyntaxError, message, line, col)
     }
 
-    /// Satır sonu / boşluk / yorumları atlar; `newline_before` bayrağını günceller.
+    /// Skips newlines / whitespace / comments; updates the `newline_before` flag.
     fn skip_trivia(&mut self) -> Result<(), LullError> {
         loop {
             match self.peek(0) {
@@ -75,7 +75,7 @@ impl<'a> Lexer<'a> {
                     let start_line = self.line;
                     let start_col = self.col;
                     if self.peek(1) == Some('[') && self.peek(2) == Some('[') {
-                        // Blok yorum: #[[ ... ]]
+                        // Block comment: #[[ ... ]]
                         self.advance();
                         self.advance();
                         self.advance();
@@ -93,13 +93,13 @@ impl<'a> Lexer<'a> {
                         }
                         if !closed {
                             return Err(self.err(
-                                "Blok yorum kapatilmadi: ']]' bekleniyordu",
+                                "Unterminated block comment: expected ']]'",
                                 start_line,
                                 start_col,
                             ));
                         }
                     } else {
-                        // Tek satır yorum: satır sonuna kadar.
+                        // Single-line comment: up to the end of the line.
                         while let Some(c) = self.peek(0) {
                             if c == '\n' {
                                 break;
@@ -130,7 +130,7 @@ impl<'a> Lexer<'a> {
             '"' => self.lex_string(line, col)?,
             c if is_ident_start(c) => {
                 let kind = self.lex_ident();
-                // `temp` kelimesi özel olarak ele alınır; burada sadece token üretilir.
+                // The word `temp` is handled specially; here only the token is produced.
                 kind
             }
             '.' => {
@@ -239,7 +239,7 @@ impl<'a> Lexer<'a> {
             }
             '=' => {
                 if self.peek(1) == Some('!') {
-                    return Err(self.err("Gecersiz operator '=!'; '!=' kullanin", line, col));
+                    return Err(self.err("Invalid operator '=!'; use '!='", line, col));
                 }
                 self.advance();
                 if self.peek(0) == Some('=') {
@@ -255,7 +255,7 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     TokenKind::Ne
                 } else {
-                    return Err(self.err("Gecersiz operator '!'; '!=' kullanin", line, col));
+                    return Err(self.err("Invalid operator '!'; use '!='", line, col));
                 }
             }
             '<' => {
@@ -278,7 +278,7 @@ impl<'a> Lexer<'a> {
             }
             other => {
                 return Err(self.err(
-                    format!("Beklenmeyen karakter: '{}'", other),
+                    format!("Unexpected character: '{}'", other),
                     line,
                     col,
                 ));
@@ -292,7 +292,7 @@ impl<'a> Lexer<'a> {
         while matches!(self.peek(0), Some('0'..='9')) {
             self.advance();
         }
-        // Ondalık nokta yalnızca arkasından rakam gelirse tüketilir:
+        // A decimal point is consumed only when followed by a digit:
         // `42.toString()` => Number(42), Dot, Ident("toString").
         if self.peek(0) == Some('.') && matches!(self.peek(1), Some('0'..='9')) {
             self.advance(); // '.'
@@ -303,20 +303,20 @@ impl<'a> Lexer<'a> {
         let text: String = self.chars[start..self.i].iter().collect();
         let value: f64 = text
             .parse()
-            .map_err(|_| LullError::new(ErrorKind::SyntaxError, "Gecersiz sayi literali"))?;
+            .map_err(|_| LullError::new(ErrorKind::SyntaxError, "Invalid number literal"))?;
         Ok(TokenKind::Number(value))
     }
 
     fn lex_string(&mut self, start_line: u32, start_col: u32) -> Result<TokenKind, LullError> {
-        self.advance(); // açılış "
+        self.advance(); // opening "
         let mut s = String::new();
         loop {
             match self.peek(0) {
                 None => {
-                    return Err(self.err("String kapatilmadi", start_line, start_col));
+                    return Err(self.err("Unterminated string", start_line, start_col));
                 }
                 Some('\n') => {
-                    return Err(self.err("String kapatilmadi", start_line, start_col));
+                    return Err(self.err("Unterminated string", start_line, start_col));
                 }
                 Some('"') => {
                     self.advance();
@@ -327,7 +327,7 @@ impl<'a> Lexer<'a> {
                     let esc_col = self.col;
                     self.advance();
                     let Some(e) = self.peek(0) else {
-                        return Err(self.err("String kapatilmadi", start_line, start_col));
+                        return Err(self.err("Unterminated string", start_line, start_col));
                     };
                     let decoded = match e {
                         'n' => '\n',
@@ -337,7 +337,7 @@ impl<'a> Lexer<'a> {
                         '\\' => '\\',
                         other => {
                             return Err(self.err(
-                                format!("Gecersiz kacis dizisi: '\\{}'", other),
+                                format!("Invalid escape sequence: '\\{}'", other),
                                 esc_line,
                                 esc_col,
                             ));
@@ -426,7 +426,7 @@ mod tests {
     }
 
     fn lex_err(src: &str) -> LullError {
-        lex(src, "test.lull").expect_err("lex hata vermeliydi")
+        lex(src, "test.lull").expect_err("lex should have failed")
     }
 
     #[test]
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn line_comment() {
         assert_eq!(
-            kinds("var x = 1 # yorum\nvar y = 2"),
+            kinds("var x = 1 # comment\nvar y = 2"),
             vec![
                 TokenKind::Var,
                 TokenKind::Ident("x".into()),
@@ -456,14 +456,14 @@ mod tests {
     #[test]
     fn hash_inside_string_is_not_comment() {
         assert_eq!(
-            kinds("\"# yorum degil\""),
-            vec![TokenKind::String("# yorum degil".into()), TokenKind::Eof]
+            kinds("\"# not a comment\""),
+            vec![TokenKind::String("# not a comment".into()), TokenKind::Eof]
         );
     }
 
     #[test]
     fn block_comment_basic() {
-        let toks = kinds("1 #[[ yorum\nsatir2 ]] 2");
+        let toks = kinds("1 #[[ comment\nline2 ]] 2");
         assert_eq!(
             toks,
             vec![
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn block_comment_with_single_and_double_brackets_inside() {
-        // İçindeki `[`, `]`, `[]` kapatmaz; yalnızca `]]` kapatır.
+        // An inner `[`, `]`, `[]` does not close it; only `]]` closes it.
         let toks = kinds("1 #[[ a [ b ] c [] d ] ] e ]] 2");
         assert_eq!(
             toks,
@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn block_comment_not_nested() {
-        // İç içe #[[ açılmaz; ilk ]] kapatır.
+        // Nested #[[ does not open; the first ]] closes.
         let toks = kinds("1 #[[ #[[ ]] 2");
         assert_eq!(
             toks,
@@ -504,15 +504,15 @@ mod tests {
 
     #[test]
     fn unterminated_block_comment_errors_at_start() {
-        let e = lex_err("var x = 1\n  #[[ kapanmadi\n");
+        let e = lex_err("var x = 1\n  #[[ unterminated\n");
         assert_eq!(e.kind, ErrorKind::SyntaxError);
         assert_eq!((e.line, e.col), (Some(2), Some(3)));
     }
 
     #[test]
     fn hash_then_bracket_not_block_comment() {
-        // `#` hemen ardından `[[` gelmiyorsa tek satır yorumdur.
-        let toks = kinds("# [ [ yorum\n1");
+        // If `#` is not immediately followed by `[[`, it is a single-line comment.
+        let toks = kinds("# [ [ comment\n1");
         assert_eq!(toks, vec![TokenKind::Number(1.0), TokenKind::Eof]);
     }
 
@@ -603,7 +603,7 @@ mod tests {
         );
         let e = lex_err("0 =! 0");
         assert_eq!(e.kind, ErrorKind::SyntaxError);
-        assert!(e.message.contains("!="), "mesaj: {}", e.message);
+        assert!(e.message.contains("!="), "message: {}", e.message);
         assert_eq!((e.line, e.col), (Some(1), Some(3)));
     }
 
@@ -766,7 +766,7 @@ mod tests {
             .unwrap();
         assert_eq!((b.line, b.col), (2, 5));
         assert!(!b.newline_before);
-        // Satir basindaki `var` token'i yeni satir bayragini tasir.
+        // The `var` token at the start of the line carries the newline flag.
         let var2 = toks
             .iter()
             .filter(|t| matches!(t.kind, TokenKind::Var))

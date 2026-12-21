@@ -1,14 +1,14 @@
-//! `lull` soyut sözdizimi ağacı (AST).
+//! `lull` abstract syntax tree (AST).
 //!
-//! Tüm düğümler `Debug + Clone + PartialEq` türetir; `Expr` ve `Stmt` kaynak
-//! konumunu (`line`, `col`, 1 tabanlı) taşır.
+//! All nodes derive `Debug + Clone + PartialEq`; `Expr` and `Stmt` carry their
+//! source location (`line`, `col`, 1-based).
 //!
-//! Not: `_` (alt çizgi) ifade konumunda `ExprKind::Ident("_")` olarak temsil
-//! edilir; `temp.set/add` kota argümanlarında parser bunu özel olarak doğrular.
+//! Note: `_` (underscore) in expression position is represented as `ExprKind::Ident("_")`;
+//! the parser validates it specially in `temp.set/add` quota arguments.
 
 use crate::token::Token;
 
-/// Opsiyonel tip etiketi (SPEC §3).
+/// Optional type tag (SPEC §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypeTag {
     Number,
@@ -25,7 +25,7 @@ pub enum TypeTag {
 }
 
 impl TypeTag {
-    /// Kaynakta yazılan tip adını çözer. Bilinmeyen ad `None` döner.
+    /// Resolves a type name as written in source. Returns `None` for unknown names.
     pub fn from_name(name: &str) -> Option<TypeTag> {
         match name {
             "Number" => Some(TypeTag::Number),
@@ -43,7 +43,7 @@ impl TypeTag {
         }
     }
 
-    /// `typeof` sonucu ile aynı ad.
+    /// Same name as the `typeof` result.
     pub fn as_str(&self) -> &'static str {
         match self {
             TypeTag::Number => "Number",
@@ -61,8 +61,8 @@ impl TypeTag {
     }
 }
 
-/// Görünürlük belirteci. Dosya/fonksiyon kapsamında `local`≡`private`,
-/// `global`≡`public`; class gövdesinde yalnızca `public`/`private`.
+/// Visibility marker. At file/function scope `local`≡`private`,
+/// `global`≡`public`; inside a class body only `public`/`private` are allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Visibility {
     Local,
@@ -72,7 +72,7 @@ pub enum Visibility {
 }
 
 impl Visibility {
-    /// Varsayılan kapsam `local`'dir (SPEC §4).
+    /// Default scope is `local` (SPEC §4).
     pub fn default_visibility() -> Visibility {
         Visibility::Local
     }
@@ -82,28 +82,28 @@ impl Visibility {
     }
 }
 
-/// `var` (değiştirilebilir) / `val` (sabit).
+/// `var` (mutable) / `val` (constant).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mutability {
     Var,
     Val,
 }
 
-/// `temp(okuma, yazma)` kotası. `None` = `_` (sınırsız).
+/// `temp(read, write)` quota. `None` = `_` (unlimited).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TempQuota {
     pub read: Option<u32>,
     pub write: Option<u32>,
 }
 
-/// Tekli operatörler.
+/// Unary operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UnOp {
     Neg,
     Not,
 }
 
-/// İkili operatörler (öncelik sırası SPEC §7).
+/// Binary operators (precedence order in SPEC §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Or,
@@ -122,7 +122,7 @@ pub enum BinOp {
     Pow,
 }
 
-/// Atama operatörleri.
+/// Assignment operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AssignOp {
     Assign,
@@ -134,7 +134,7 @@ pub enum AssignOp {
     Pow,
 }
 
-/// `switch` değer modundaki ilişkisel test operatörü.
+/// Relational test operator in `switch` value mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelOp {
     Lt,
@@ -143,7 +143,7 @@ pub enum RelOp {
     Ge,
 }
 
-/// `temp.*` özel formları (SPEC §5).
+/// `temp.*` special forms (SPEC §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TempOpKind {
     Left,
@@ -152,7 +152,7 @@ pub enum TempOpKind {
     Lock,
 }
 
-/// İfade düğümü + kaynak konumu.
+/// Expression node plus source location.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -165,13 +165,13 @@ impl Expr {
         Self { kind, line, col }
     }
 
-    /// Token konumundan ifade üretir.
+    /// Builds an expression from a token's location.
     pub fn at_token(kind: ExprKind, tok: &Token) -> Self {
         Self::new(kind, tok.line, tok.col)
     }
 }
 
-/// İfade türleri.
+/// Expression kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Number(f64),
@@ -186,7 +186,7 @@ pub enum ExprKind {
         then_expr: Box<Expr>,
         else_expr: Box<Expr>,
     },
-    /// Anonim fonksiyon (`function(...) {...}`) veya `{}` (0 parametreli closure).
+    /// Anonymous function (`function(...) {...}`) or `{}` (zero-parameter closure).
     Function {
         params: Vec<Param>,
         return_type: Option<TypeTag>,
@@ -209,8 +209,8 @@ pub enum ExprKind {
     /// `import(expr)`
     Import(Box<Expr>),
     /// `temp.left(x)`, `temp.set(x, r, w)`, `temp.add(x, dr, dw)`, `temp.lock(x)`.
-    /// `target` her zaman `Ident` olmalıdır; `args` yalnızca `set`/`add` için
-    /// kota ifadelerini (`Ident("_")` veya tam sayı `Number`) tutar.
+    /// `target` must always be an `Ident`; `args` holds quota expressions only for
+    /// `set`/`add` (`Ident("_")` or an integer `Number`).
     TempOp {
         op: TempOpKind,
         target: Box<Expr>,
@@ -218,18 +218,18 @@ pub enum ExprKind {
     },
 }
 
-/// Table literal girişi (SPEC §6).
+/// Table literal entry (SPEC §6).
 #[derive(Debug, Clone, PartialEq)]
 pub enum TableEntry {
-    /// Pozisyonel eleman (0 tabanlı).
+    /// Positional element (0-based).
     Positional(Expr),
-    /// `ad = expr` veya `"oyun adi" = expr` (string key).
+    /// `name = expr` or `"game name" = expr` (string key).
     Named { key: String, value: Expr },
-    /// `(expr) = expr` (ifade/değişken key).
+    /// `(expr) = expr` (expression/variable key).
     Dynamic { key: Expr, value: Expr },
 }
 
-/// Fonksiyon parametresi.
+/// Function parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub name: String,
@@ -237,7 +237,7 @@ pub struct Param {
     pub default: Option<Expr>,
 }
 
-/// Sınıf üyesi.
+/// Class member.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClassMember {
     Field {
@@ -256,7 +256,7 @@ pub enum ClassMember {
     },
 }
 
-/// İsimli fonksiyon bildirimi.
+/// Named function declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub visibility: Visibility,
@@ -266,21 +266,21 @@ pub struct FnDecl {
     pub body: Block,
 }
 
-/// Blok: sıralı ifade listesi.
+/// Block: an ordered list of statements.
 pub type Block = Vec<Stmt>;
 
-/// `switch` `case` testi.
+/// `switch` `case` test.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaseTest {
-    /// Koşul modu: tam boolean ifade.
+    /// Condition mode: a full boolean expression.
     Expr(Expr),
-    /// Değer modu: `case 1` / `case 10, 20` (eşitlik).
+    /// Value mode: `case 1` / `case 10, 20` (equality).
     Eq(Expr),
-    /// Değer modu: `case > 5` (ilişkisel).
+    /// Value mode: `case > 5` (relational).
     Rel(RelOp, Expr),
 }
 
-/// Tek `case` dalı (birden çok test + gövde).
+/// Single `case` branch (one or more tests plus a body).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwitchCase {
     pub tests: Vec<CaseTest>,
@@ -289,7 +289,7 @@ pub struct SwitchCase {
     pub col: u32,
 }
 
-/// İfade düğümü + kaynak konumu (statement için).
+/// Statement node plus source location.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stmt {
     pub kind: StmtKind,
@@ -303,10 +303,10 @@ impl Stmt {
     }
 }
 
-/// Statement türleri.
+/// Statement kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
-    /// `[temp(r,w)] [vis] var|val ad[: T] = expr`
+    /// `[temp(r,w)] [vis] var|val name[: T] = expr`
     VarDecl {
         visibility: Visibility,
         mutability: Mutability,
@@ -357,12 +357,12 @@ pub enum StmtKind {
     ForIn {
         key: String,
         value: String,
-        /// `pairs(tbl)` çağrısı (parser `pairs` özel formunu doğrular).
+        /// `pairs(tbl)` call (the parser validates the special `pairs` form).
         iterable: Expr,
         body: Block,
     },
     Switch {
-        /// `None` => koşul modu; `Some(expr)` => değer modu.
+        /// `None` => condition mode; `Some(expr)` => value mode.
         subject: Option<Expr>,
         cases: Vec<SwitchCase>,
         default: Option<Block>,
@@ -378,7 +378,7 @@ pub enum StmtKind {
     Empty,
 }
 
-/// Kök program.
+/// Root program.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Program {
     pub items: Vec<Stmt>,

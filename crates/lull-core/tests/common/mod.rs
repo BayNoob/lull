@@ -1,4 +1,4 @@
-//! VM test yardımcıları: `RecordingHost` + çalıştırma sarmalayıcıları.
+//! VM test helpers: `RecordingHost` + execution wrappers.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -6,20 +6,20 @@ use std::sync::{Arc, Mutex};
 
 use lull_core::{Host, LullError, Value, Vm};
 
-/// Testler için dış dünyayı kaydeden `Host`.
+/// A `Host` that records the outside world for tests.
 #[derive(Default)]
 pub struct RecordingHost {
     pub prints: Mutex<Vec<String>>,
     pub inputs: Mutex<Vec<String>>,
     pub sleeps_micros: Mutex<Vec<u64>>,
     pub sleeps_secs: Mutex<Vec<f64>>,
-    /// `resolve_module`/`load_module` için sahte modül kaynakları.
+    /// Fake module sources for `resolve_module`/`load_module`.
     pub modules: Mutex<HashMap<String, String>>,
-    /// Monotonik saat (saniye). `sleep_*` çağrıları saati ilerletir.
+    /// Monotonic clock (seconds). `sleep_*` calls advance the clock.
     pub clock: Mutex<f64>,
-    /// Unix zaman damgası (saniye).
+    /// Unix timestamp (seconds).
     pub unix: Mutex<f64>,
-    /// `format_date` için isteğe bağlı sabit çıktı.
+    /// Optional fixed output for `format_date`.
     pub date: Mutex<Option<String>>,
 }
 
@@ -76,7 +76,7 @@ impl Host for RecordingHost {
     fn input(&self, _prompt: &str) -> Result<String, String> {
         let mut q = self.inputs.lock().unwrap();
         if q.is_empty() {
-            Err("girdi yok".to_string())
+            Err("no input".to_string())
         } else {
             Ok(q.remove(0))
         }
@@ -98,7 +98,7 @@ impl Host for RecordingHost {
         let map = self.modules.lock().unwrap();
         map.get(resolved)
             .cloned()
-            .ok_or_else(|| format!("modul yok: {}", resolved))
+            .ok_or_else(|| format!("module not found: {}", resolved))
     }
 
     fn clock_secs(&self) -> f64 {
@@ -130,12 +130,12 @@ impl Host for RecordingHost {
     }
 }
 
-/// Programı derler ve taze VM'de çalıştırır; (sonuç, host, son yığın uzunluğu).
+/// Compiles the program and runs it in a fresh VM; (result, host, final stack length).
 pub fn run_with(src: &str) -> (Result<Value, LullError>, Arc<RecordingHost>, usize) {
     run_with_steps(src, None)
 }
 
-/// Hazır `RecordingHost` ile çalıştırır: (sonuç, son yığın uzunluğu).
+/// Runs with the given `RecordingHost`: (result, final stack length).
 pub fn run_host(
     host: Arc<RecordingHost>,
     src: &str,
@@ -150,19 +150,19 @@ pub fn run_host(
     (res, stack_len)
 }
 
-/// Hazır host ile başarılı çalıştırma bekler (yığın boş olmalı).
+/// Expects a successful run with the given host (the stack must be empty).
 pub fn run_ok_host(host: Arc<RecordingHost>, src: &str) -> Value {
     let (res, stack_len) = run_host(host, src);
     match res {
         Ok(v) => {
-            assert_eq!(stack_len, 0, "program sonunda yigin bos olmali (kalan: {})\nkaynak:\n{}", stack_len, src);
+            assert_eq!(stack_len, 0, "stack must be empty at end of program (left: {})\nsource:\n{}", stack_len, src);
             v
         }
-        Err(e) => panic!("calisma basarili olmaliydi, hata: {}\nkaynak:\n{}", e, src),
+        Err(e) => panic!("execution should have succeeded, error: {}\nsource:\n{}", e, src),
     }
 }
 
-/// Adım limitli çalıştırma.
+/// Step-limited execution.
 pub fn run_with_steps(
     src: &str,
     max_steps: Option<u64>,
@@ -178,42 +178,42 @@ pub fn run_with_steps(
     (res, host, stack_len)
 }
 
-/// Başarılı çalıştırma bekler: değer + host döndürür; yığın boş olmalıdır.
+/// Expects a successful run: returns the value + host; the stack must be empty.
 pub fn run_ok(src: &str) -> (Value, Arc<RecordingHost>) {
     let (res, host, stack_len) = run_with(src);
     match res {
         Ok(v) => {
             assert_eq!(
                 stack_len, 0,
-                "program sonunda yigin bos olmali (kalan: {})\nkaynak:\n{}",
+                "stack must be empty at end of program (left: {})\nsource:\n{}",
                 stack_len, src
             );
             (v, host)
         }
-        Err(e) => panic!("calisma basarili olmaliydi, hata: {}\nkaynak:\n{}", e, src),
+        Err(e) => panic!("execution should have succeeded, error: {}\nsource:\n{}", e, src),
     }
 }
 
-/// Başarılı çalıştırmanın `return` değerini metne çevirir.
+/// Converts the `return` value of a successful run to text.
 pub fn eval_str(src: &str) -> String {
     run_ok(src).0.to_display_string()
 }
 
-/// Başarılı çalıştırmanın `print` çıktı satırlarını döndürür.
+/// Returns the `print` output lines of a successful run.
 pub fn printed(src: &str) -> Vec<String> {
     run_ok(src).1.printed()
 }
 
-/// Hata bekler (derleme veya çalışma zamanı); yığın sızıntısı kontrol edilir.
+/// Expects an error (compile or runtime); stack leaks are checked.
 pub fn run_err(src: &str) -> LullError {
     let (res, _host, stack_len) = run_with(src);
     match res {
         Ok(v) => panic!(
-            "hata bekleniyordu, ancak basarili oldu ({:?})\nkaynak:\n{}",
+            "expected an error, but it succeeded ({:?})\nsource:\n{}",
             v, src
         ),
         Err(e) => {
-            assert_eq!(stack_len, 0, "hata sonrasi yigin bos olmali (kalan: {})", stack_len);
+            assert_eq!(stack_len, 0, "stack must be empty after error (left: {})", stack_len);
             e
         }
     }

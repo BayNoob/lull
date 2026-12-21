@@ -1,114 +1,114 @@
 #[[
-  lull v0.1 uc-uca ozellik ve VM testi
+  lull v0.1 end-to-end feature and VM test
 ]]
-# Tek satir yorum
+# Single-line comment
 
 var math = import("math_util.lull")
-print("Toplam: " + toString(math.topla(3, 4)))
-print("Iki kat: " + toString(math.ikiKat(5)))
+print("Sum: " + toString(math.add(3, 4)))
+print("Double: " + toString(math.double(5)))
 
-var veri = [
-    "ilk",
-    "ikinci",
-    ad = "lull",
-    "oyun adi" = "Lull Test",
-    "0" = "string sifir",
-    (-1) = "eksi bir"
+var data = [
+    "first",
+    "second",
+    name = "lull",
+    "game name" = "Lull Test",
+    "0" = "string zero",
+    (-1) = "minus one"
 ]
 
-print(veri.(0))
-print(veri.("0"))
-print(veri.ad)
-print(veri.("oyun adi"))
-print(veri.(-1))
+print(data.(0))
+print(data.("0"))
+print(data.name)
+print(data.("game name"))
+print(data.(-1))
 print("42 str=" + 42.toString())
 
-for k, v in pairs(veri) do {
+for k, v in pairs(data) do {
     print("pair -> " + toString(k) + " = " + toString(v))
 }
 
-# temp testi
-temp(2, 1) var anahtar: String = "ABC"
-print("left read=" + toString(temp.left(anahtar).read))
-print(anahtar)            # read: 2 -> 1
-anahtar = "XYZ"           # write: 1 -> 0
-temp.lock(anahtar)
+# temp test
+temp(2, 1) var key: String = "ABC"
+print("left read=" + toString(temp.left(key).read))
+print(key)             # read: 2 -> 1
+key = "XYZ"            # write: 1 -> 0
+temp.lock(key)
 
 try {
-    print(anahtar)
+    print(key)
 } catch err {
-    print("Yakalandi: " + err.kind + " -> " + err.message)
+    print("Caught: " + err.kind + " -> " + err.message)
 }
 
-temp.set(anahtar, 2, 1)
-print("Canlandi: " + anahtar)
+temp.set(key, 2, 1)
+print("Revived: " + key)
 
-# switch (tum uyan case'ler calisir, break sadece switch'i keser)
-var skor: Number = 12
+# switch (all matching cases run; break exits only the switch)
+var score: Number = 12
 switch {
-    case skor == 1  { print("bir") }
-    case skor > 5   { print("5'ten buyuk") }
-    case skor > 10  { print("10'dan buyuk"); break }
-    case skor > 11  { print("buraya girmemeli") }
-    default         { print("hicbiri") }
+    case score == 1  { print("one") }
+    case score > 5   { print("greater than 5") }
+    case score > 10  { print("greater than 10"); break }
+    case score > 11  { print("should not reach here") }
+    default          { print("none") }
 }
 
-# dongu icindeki switch break dis donguyu kirmamali
-var tur: Number = 0
+# a break inside a switch within a loop must not break the outer loop
+var rounds: Number = 0
 for i = 0, i < 3, i++ {
     switch i {
         case 1 { break }
     }
-    tur++
+    rounds++
 }
-print("tur=" + toString(tur))
+print("rounds=" + toString(rounds))
 
-var sayac: Number = 0
+var counter: Number = 0
 repeat {
-    var icHedef: Number = 3
-    sayac++
-} until sayac == icHedef
-print("repeat sayac=" + toString(sayac))
+    var innerTarget: Number = 3
+    counter++
+} until counter == innerTarget
+print("repeat count=" + toString(counter))
 
-var adim: Number = 0
+var step: Number = 0
 loop(500) {
-    adim++
-    if adim == 2 { break }
+    step++
+    if step == 2 { break }
 }
-print("loop adim=" + toString(adim))
+print("loop step=" + toString(step))
 
-# class ve ternary
-public val Oyuncu = class {
-    public var ad: String = "Isimsiz"
-    private var can: Number = 100
+# class and ternary
+public val Player = class {
+    public var name: String = "Anonymous"
+    private var health: Number = 100
 
-    public function init(ad: String, can: Number) {
-        self.ad = ad
-        self.can = can
+    public function init(name: String, health: Number) {
+        self.name = name
+        self.health = health
     }
 
-    public function hasarAl(m: Number) {
-        self.can = self.can - m
-        if self.can < 0 { self.can = 0 }
+    public function takeDamage(amount: Number) {
+        self.health = self.health - amount
+        if self.health < 0 { self.health = 0 }
     }
 
-    public function canOku(): Number {
-        return self.can
+    public function getHealth(): Number {
+        return self.health
     }
 }
 
-var p = Oyuncu("BayNoob", 100)
-p.hasarAl(25)
-var durum: String = p.canOku() > 0 ? "yasiyor" : "olu"
-print(p.ad + " (" + toString(p.canOku()) + ") -> " + durum)
+var p = Player("BayNoob", 100)
+p.takeDamage(25)
+var status: String = p.getHealth() > 0 ? "alive" : "dead"
+print(p.name + " (" + toString(p.getHealth()) + ") -> " + status)
 
-# izole VM thread + channel + time
+# isolated VM thread + channel + time
 var ch = task.channel()
-var t = task.thread(function(kanal) {
+var t = task.thread(function(channel) {
     time.wait(0.02)
-    kanal.send("kanal-ok")
+    channel.send("channel-ok")
 }, ch)
 t.start()
 print("msg=" + ch.recv())
 t.join()
-print("Tamamlandi\t\"lull\"\\v0.1")
+print("Done\t\"lull\"\\v0.1")

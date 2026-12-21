@@ -1,11 +1,11 @@
-//! `lull` programlama dili çekirdek motoru (Bytecode VM, gömülebilir).
+//! Core engine for the `lull` programming language (Bytecode VM, embeddable).
 //!
-//! Bu crate doğrudan stdio, dosya sistemi veya OS sleep çağrıları yapmaz;
-//! tüm dış etkileşim `Host` trait'i üzerinden sağlanır.
+//! This crate never calls stdio, the file system, or OS sleep directly;
+//! all external interaction goes through the `Host` trait.
 //!
-//! Faz 1: `token`, `lexer`, `ast`, `parser`, `engine` (lex+parse+`temp_check`).
-//! Faz 2: `host`, `value`, `table`, `bytecode`, `compiler`, `vm`, `stdlib`,
-//! `disasm`, `Engine` API'si.
+//! Phase 1: `token`, `lexer`, `ast`, `parser`, `engine` (lex+parse+`temp_check`).
+//! Phase 2: `host`, `value`, `table`, `bytecode`, `compiler`, `vm`, `stdlib`,
+//! `disasm`, `Engine` API.
 
 #![forbid(unsafe_code)]
 

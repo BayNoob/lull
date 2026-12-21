@@ -1,5 +1,5 @@
-//! Faz 2 akış kontrolü ve hata yakalama testleri: if, döngüler, switch,
-//! try/catch, for-in ve yığın dengesi.
+//! Phase 2 flow control and error handling tests: if, loops, switch,
+//! try/catch, for-in and stack balance.
 
 mod common;
 
@@ -9,7 +9,7 @@ use lull_core::error::ErrorKind;
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
         err.kind, kind,
-        "beklenen {:?}, bulunan: {} (kaynak: {:?})",
+        "expected {:?}, found: {} (source: {:?})",
         kind, err, src
     );
 }
@@ -29,35 +29,35 @@ fn if_elseif_else_branches() {
     let src = r#"
 var x = 5
 var out = ""
-if x < 3 { out = "kucuk" } elseif x < 7 { out = "orta" } else { out = "buyuk" }
+if x < 3 { out = "small" } elseif x < 7 { out = "medium" } else { out = "large" }
 return out
 "#;
-    assert_eq!(eval_str(src), "orta");
+    assert_eq!(eval_str(src), "medium");
 
     let src = r#"
 var x = 1
 var out = ""
-if x < 3 { out = "kucuk" } elseif x < 7 { out = "orta" } else { out = "buyuk" }
+if x < 3 { out = "small" } elseif x < 7 { out = "medium" } else { out = "large" }
 return out
 "#;
-    assert_eq!(eval_str(src), "kucuk");
+    assert_eq!(eval_str(src), "small");
 
     let src = r#"
 var x = 9
 var out = ""
-if x < 3 { out = "kucuk" } elseif x < 7 { out = "orta" } else { out = "buyuk" }
+if x < 3 { out = "small" } elseif x < 7 { out = "medium" } else { out = "large" }
 return out
 "#;
-    assert_eq!(eval_str(src), "buyuk");
+    assert_eq!(eval_str(src), "large");
 
-    // `then` opsiyonel.
+    // `then` is optional.
     assert_eq!(eval_str("var r = 0\nif true then { r = 1 }\nreturn r"), "1");
-    // Yanlış koşulda blok çalışmaz, blok local'i sızmaz.
+    // When the condition is false the block does not run and block locals do not leak.
     assert_eq!(
         eval_str("var x = 1\nif false { var y = 2\n x = 9 }\nreturn x"),
         "1"
     );
-    // İç içe if.
+    // Nested if.
     let src = r#"
 var a = 2
 var b = 3
@@ -68,7 +68,7 @@ if a == 1 { out = 1 } elseif a == 2 {
 return out
 "#;
     assert_eq!(eval_str(src), "23");
-    // Koşulda truthiness: 0 truthy.
+    // Truthiness in conditions: 0 is truthy.
     assert_eq!(eval_str("var r = 0\nif 0 { r = 1 }\nreturn r"), "1");
     assert_eq!(eval_str("var r = 0\nif nil { r = 1 } else { r = 2 }\nreturn r"), "2");
 }
@@ -101,7 +101,7 @@ return i
 "#;
     assert_eq!(eval_str(src), "4");
 
-    // Hiç çalışmayan döngü.
+    // A loop that never runs.
     assert_eq!(eval_str("var i = 0\nwhile i > 0 { i++ }\nreturn i"), "0");
 }
 
@@ -151,17 +151,17 @@ return i
 "#;
     assert_eq!(eval_str(src), "3");
 
-    // continue en başa döner.
+    // continue returns to the top.
     let src = r#"
 var i = 0
-var toplam = 0
+var total = 0
 loop {
     i++
     if i > 5 { break }
     if i % 2 == 0 { continue }
-    toplam += i
+    total += i
 }
-return toString(toplam) + ":" + toString(i)
+return toString(total) + ":" + toString(i)
 "#;
     assert_eq!(eval_str(src), "9:6");
 }
@@ -180,7 +180,7 @@ return i
     assert_eq!(v.to_display_string(), "3");
     assert_eq!(host.sleep_micros_log(), vec![500, 500, 500]);
 
-    // continue sonrası da gecikme uygulanır.
+    // The delay is applied after continue as well.
     let src = r#"
 var i = 0
 loop(10) {
@@ -194,7 +194,7 @@ return i
     assert_eq!(v.to_display_string(), "3");
     assert_eq!(host.sleep_micros_log(), vec![10, 10, 10]);
 
-    // 0 gecikme geçerlidir.
+    // A delay of 0 is valid.
     let (v, host) = run_ok("var i = 0\nloop(0) { i++; if i == 2 { break } }\nreturn i");
     assert_eq!(v.to_display_string(), "2");
     assert_eq!(host.sleep_micros_log(), vec![0, 0]);
@@ -216,12 +216,12 @@ fn loop_delay_type_and_value_errors() {
 #[test]
 fn repeat_runs_at_least_once_and_sees_body_locals() {
     let src = r#"
-var sayac = 0
+var counter = 0
 repeat {
-    var icHedef = 3
-    sayac++
-} until sayac == icHedef
-return sayac
+    var innerTarget = 3
+    counter++
+} until counter == innerTarget
+return counter
 "#;
     assert_eq!(eval_str(src), "3");
 
@@ -248,7 +248,7 @@ return i
 "#;
     assert_eq!(eval_str(src), "2");
 
-    // continue ile until koşulu değerlendirilmeye devam eder.
+    // With continue, the until condition keeps being evaluated.
     let src = r#"
 var i = 0
 var total = 0
@@ -261,7 +261,7 @@ return toString(total) + ":" + toString(i)
 "#;
     assert_eq!(eval_str(src), "4:4");
 
-    // Gövde üst düzey local'i continue sonrası da yaşar.
+    // A body top-level local survives continue.
     let src = r#"
 var i = 0
 var seen = 0
@@ -275,8 +275,8 @@ return toString(seen) + ":" + toString(i)
 "#;
     assert_eq!(eval_str(src), "4:3");
 
-    // Henüz bildirilmemiş üst düzey local'e continue sonrası koşulda okuma
-    // nil olarak görülür (stub) ve döngü devam eder.
+    // Reading a not-yet-declared top-level local in the condition after continue
+    // sees nil (a stub) and the loop continues.
     let src = r#"
 var i = 0
 repeat {
@@ -288,7 +288,7 @@ return i
 "#;
     assert_eq!(eval_str(src), "2");
 
-    // İç içe repeat: iç continue/break yalnızca iç döngüyü etkiler.
+    // Nested repeat: inner continue/break only affects the inner loop.
     let src = r#"
 var total = 0
 var outer = 0
@@ -339,15 +339,14 @@ repeat {
         total += 5
     }
 } until i >= 2
-# i == 1: try içinden continue (PopTry çalıştı)
-# i == 2: error catch'e düştü; total = 5, until true
+# i == 1: continue from inside try (PopTry ran)
+# i == 2: error fell into catch; total = 5, until true
 return toString(total) + ":" + toString(i)
 "#;
     assert_eq!(eval_str(src), "5:2");
 
-    // continue sonrası kalan try yakalayıcısı olmadığını doğrula:
-    // i == 1'de try'dan continue edildikten sonra dışarıda oluşan hata
-    // yakalanmamalı.
+    // Verify that no try handler remains after continue:
+    // an error raised outside after continue on i == 1 must not be caught.
     let src = r#"
 var i = 0
 repeat {
@@ -356,7 +355,7 @@ repeat {
         if i == 1 { continue }
     } catch e {
     }
-    error("dis")
+    error("outer")
 } until i >= 2
 "#;
     let e = run_err(src);
@@ -364,7 +363,7 @@ repeat {
 }
 
 // ----------------------------------------------------------------------
-// for (C tarzı)
+// for (C style)
 // ----------------------------------------------------------------------
 
 #[test]
@@ -379,18 +378,18 @@ fn for_c_sum_do_and_step_forms() {
         eval_str("var s = 0\nfor i = 5, i > 0, i-- { s += i }\nreturn s"),
         "15"
     );
-    // Döngü değişkeni dıştaki aynı adlı değişkeni gölgeler ve bitince eski değer döner.
+    // The loop variable shadows an outer variable of the same name and the old value returns when done.
     assert_eq!(
-        eval_str("var s = 0\nvar i = \"dis\"\nfor i = 3, i > 0, i-- { s += i }\nreturn toString(s) + \":\" + i"),
-        "6:dis"
+        eval_str("var s = 0\nvar i = \"outer\"\nfor i = 3, i > 0, i-- { s += i }\nreturn toString(s) + \":\" + i"),
+        "6:outer"
     );
-    // Tip belirtilmiş döngü değişkeni.
+    // Typed loop variable.
     assert_eq!(
         eval_str("var s = 0\nfor i: Number = 0, i < 3, i++ { s += i }\nreturn s"),
         "3"
     );
     rt_err("for i: Number = \"a\", i < 3, i++ { }", ErrorKind::TypeError);
-    // Hiç dönmeyen döngü.
+    // A loop that never iterates.
     assert_eq!(eval_str("var s = 0\nfor i = 0, i < 0, i++ { s = 1 }\nreturn s"), "0");
 }
 
@@ -404,9 +403,9 @@ return toString(s) + ":" + toString(i)
 "#;
     assert_eq!(eval_str(src), "3:100");
 
-    // Döngü değişkeni dışarıda görünmez.
+    // The loop variable is not visible outside.
     let e = rt_err("for i = 0, i < 1, i++ { }\nreturn i", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
 }
 
 #[test]
@@ -424,9 +423,9 @@ return toString(s) + ":" + toString(last)
 "#;
     assert_eq!(eval_str(src), "16:7");
 
-    // break sonrası döngü değişkeni ve gövde local'leri tam bir kez pop edilir
-    // (fazladan Pop dıştaki değişkenleri bozar);
-    // dıştaki değişkenler bozulmaz.
+    // After break, the loop variable and body locals are popped exactly once
+    // (an extra Pop would corrupt outer variables);
+    // outer variables stay intact.
     let src = r#"
 var x = 7
 var y = "y"
@@ -441,7 +440,7 @@ return toString(count) + ":" + toString(x) + ":" + y
 "#;
     assert_eq!(eval_str(src), "3:7:y");
 
-    // continue adım ifadesini atlamaz.
+    // continue does not skip the step expression.
     let src = r#"
 var s = 0
 for i = 0, i < 5, i++ {
@@ -452,7 +451,7 @@ return s
 "#;
     assert_eq!(eval_str(src), "8");
 
-    // İç içe for: break yalnızca içteki döngüyü kırar.
+    // Nested for: break only breaks the inner loop.
     let src = r#"
 var out = ""
 for i = 0, i < 3, i++ {
@@ -474,21 +473,21 @@ return out
 #[test]
 fn for_in_snapshot_order_keys_and_values() {
     let src = r#"
-var veri = ["a", "b", ad = "lull", "0" = "str", (-1) = "neg"]
+var data = ["a", "b", name = "lull", "0" = "str", (-1) = "neg"]
 var keys = ""
 var vals = ""
-for k, v in pairs(veri) do {
+for k, v in pairs(data) do {
     keys += toString(k) + ","
     vals += v + ","
 }
 return keys + "|" + vals
 "#;
-    assert_eq!(eval_str(src), "0,1,ad,0,-1,|a,b,lull,str,neg,");
+    assert_eq!(eval_str(src), "0,1,name,0,-1,|a,b,lull,str,neg,");
 }
 
 #[test]
 fn for_in_snapshot_taken_at_entry() {
-    // Döngü içinde eklenen elemanlar bu turda gezilmez.
+    // Elements added during the loop are not visited in this pass.
     let src = r#"
 var t = [10, 20]
 var count = 0
@@ -500,7 +499,7 @@ return toString(count) + ":" + toString(t.len())
 "#;
     assert_eq!(eval_str(src), "2:4");
 
-    // Silinen anahtarlar yine de snapshot değeriyle ziyaret edilir.
+    // Deleted keys are still visited with their snapshot value.
     let src = r#"
 var t = [10, 20]
 var sum = 0
@@ -514,7 +513,7 @@ return toString(count) + ":" + toString(sum) + ":" + toString(t.len())
 "#;
     assert_eq!(eval_str(src), "2:30:0");
 
-    // Boş tablo hiç dönmez.
+    // An empty table never iterates.
     assert_eq!(
         eval_str("var n = 0\nfor k, v in pairs([]) { n++ }\nreturn n"),
         "0"
@@ -534,7 +533,7 @@ return s
 "#;
     assert_eq!(eval_str(src), "4");
 
-    // continue öncesi bildirilen gövde local'leri temizlenir.
+    // Body locals declared before continue are cleaned up.
     let src = r#"
 var s = 0
 for k, v in pairs([1, 2, 3]) {
@@ -561,18 +560,18 @@ return out
 "#;
     assert_eq!(eval_str(src), "a1-b1-");
 
-    // Döngü değişkenleri dışarıda görünmez; dıştaki aynı adlı değişken korunur.
+    // Loop variables are not visible outside; an outer variable of the same name is preserved.
     let src = r#"
-var k = "dis"
-var v = "disv"
+var k = "outer"
+var v = "outerv"
 var s = 0
 for k, v in pairs([5, 6]) { s += v }
 return toString(s) + ":" + k + ":" + v
 "#;
-    assert_eq!(eval_str(src), "11:dis:disv");
+    assert_eq!(eval_str(src), "11:outer:outerv");
 
     let e = rt_err("for k, v in pairs([1]) { }\nreturn k", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
 }
 
 #[test]
@@ -591,12 +590,12 @@ fn for_in_non_table_is_type_error() {
 fn switch_condition_mode_runs_all_matching_cases() {
     let src = r#"
 var log = ""
-var skor = 12
+var score = 12
 switch {
-    case skor == 1 { log += "1" }
-    case skor > 5 { log += "5" }
-    case skor > 10 { log += "10" }
-    case skor > 20 { log += "20" }
+    case score == 1 { log += "1" }
+    case score > 5 { log += "5" }
+    case score > 10 { log += "10" }
+    case score > 20 { log += "20" }
     default { log += "d" }
 }
 return log
@@ -605,17 +604,17 @@ return log
 
     let src = r#"
 var log = ""
-var skor = 0
+var score = 0
 switch {
-    case skor == 1 { log += "1" }
-    case skor > 5 { log += "5" }
+    case score == 1 { log += "1" }
+    case score > 5 { log += "5" }
     default { log += "d" }
 }
 return log
 "#;
     assert_eq!(eval_str(src), "d");
 
-    // Eşleşme varsa default çalışmaz.
+    // default does not run when there is a match.
     let src = r#"
 var log = ""
 switch {
@@ -626,17 +625,17 @@ return log
 "#;
     assert_eq!(eval_str(src), "a");
 
-    // Koşul modunda truthiness geçerlidir (0 truthy).
+    // Truthiness applies in condition mode (0 is truthy).
     let src = r#"
 var log = ""
 switch {
-    case 0 { log += "sifir" }
+    case 0 { log += "zero" }
     case nil { log += "nil" }
-    case "" { log += "bos" }
+    case "" { log += "empty" }
 }
 return log
 "#;
-    assert_eq!(eval_str(src), "sifirbos");
+    assert_eq!(eval_str(src), "zeroempty");
 }
 
 #[test]
@@ -679,30 +678,30 @@ return log
 "#;
     assert_eq!(eval_str(src), "z");
 
-    // Değer modunda string eşitliği.
+    // String equality in value mode.
     let src = r#"
 var log = ""
-switch "evet" {
-    case "hayir" { log += "h" }
-    case "evet" { log += "e" }
+switch "yes" {
+    case "no" { log += "h" }
+    case "yes" { log += "e" }
 }
 return log
 "#;
     assert_eq!(eval_str(src), "e");
 
-    // `case 3` kısayolu `==` eşitliğidir: farklı tipler hata değil, eşleşmeme
-    // üretir (tip duyarlı eşitlik).
+        // The `case 3` shorthand is `==` equality: different types produce
+    // no match rather than an error (type-sensitive equality).
     let src = r#"
-var log = "yok"
+var log = "missing"
 switch 3 {
-    case "3" { log = "eslesti" }
+    case "3" { log = "matched" }
 }
 return log
 "#;
-    assert_eq!(eval_str(src), "yok");
+    assert_eq!(eval_str(src), "missing");
 
-    // `case > expr` ise sayısal karşılaştırmadır; Number olmayan sağ taraf
-    // TypeError üretir.
+        // `case > expr` is a numeric comparison; a non-Number right side
+    // produces a TypeError.
     rt_err("switch 3 { case > \"x\" { } }", ErrorKind::TypeError);
 }
 
@@ -712,14 +711,14 @@ fn switch_break_stops_only_the_switch() {
 var out = ""
 for i = 0, i < 3, i++ {
     switch i {
-        case 1 { out += "bir" }
-        case > 1 { out += "buyuk"; break }
+        case 1 { out += "one" }
+        case > 1 { out += "large"; break }
     }
     out += ","
 }
 return out
 "#;
-    assert_eq!(eval_str(src), ",bir,buyuk,");
+    assert_eq!(eval_str(src), ",one,large,");
 
     let src = r#"
 var out = ""
@@ -733,7 +732,7 @@ return out
 "#;
     assert_eq!(eval_str(src), "ab");
 
-    // Blok local'leriyle birlikte break: yığın dengesi korunur.
+    // break with block locals: stack balance is preserved.
     let src = r#"
 var out = ""
 switch 1 {
@@ -757,11 +756,11 @@ switch 1 {
     case 1 {
         switch 2 {
             case 2 { out += "ic"; break }
-            case 3 { out += "yok" }
+            case 3 { out += "missing" }
         }
         out += "dis"
     }
-    case 9 { out += "hayir" }
+    case 9 { out += "no" }
 }
 return out
 "#;
@@ -779,7 +778,7 @@ return out
 "#;
     assert_eq!(eval_str(src), "013");
 
-    // case içindeki for döngüsünde break/continue o döngüye gider.
+    // break/continue in a for loop inside a case target that loop.
     let src = r#"
 var out = ""
 switch 1 {
@@ -819,8 +818,8 @@ return out
 "#;
     assert_eq!(eval_str(src), "57");
 
-    let e = rt_err("switch 1 { case 1 { var gizli = 1 } }\nreturn gizli", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
+    let e = rt_err("switch 1 { case 1 { var hidden = 1 } }\nreturn hidden", ErrorKind::RuntimeError);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
 }
 
 // ----------------------------------------------------------------------
@@ -831,15 +830,15 @@ return out
 fn try_catch_basic_err_table() {
     let src = r#"
 try {
-    error("sorun cikti")
+    error("something went wrong")
 } catch err {
     return err.kind + ": " + err.message
 }
-return "yakalanmadi"
+return "not caught"
 "#;
-    assert_eq!(eval_str(src), "RuntimeError: sorun cikti");
+    assert_eq!(eval_str(src), "RuntimeError: something went wrong");
 
-    // try hatasız biterse catch çalışmaz.
+    // If try finishes without an error, catch does not run.
     let src = r#"
 var out = "ok"
 try {
@@ -851,30 +850,30 @@ return out
 "#;
     assert_eq!(eval_str(src), "try");
 
-    // err bir Table'dır ve typeof Table'dır.
+    // err is a Table and typeof is Table.
     let src = r#"
 try { error("x") } catch e { return typeof(e) + ":" + typeof(e.kind) + ":" + typeof(e.message) }
-return "yok"
+return "missing"
 "#;
     assert_eq!(eval_str(src), "Table:String:String");
 
-    // catch değişkeni kapsam dışında görünmez.
+    // The catch variable is not visible outside its scope.
     let e = rt_err("try { } catch err { }\nreturn err", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
 }
 
 #[test]
 fn try_catch_all_error_kinds() {
     assert_eq!(
-        eval_str("try { var x: Number = \"a\" } catch e { return e.kind }\nreturn \"yok\""),
+        eval_str("try { var x: Number = \"a\" } catch e { return e.kind }\nreturn \"missing\""),
         "TypeError"
     );
     assert_eq!(
-        eval_str("val x = 1\ntry { x = 2 } catch e { return e.kind }\nreturn \"yok\""),
+        eval_str("val x = 1\ntry { x = 2 } catch e { return e.kind }\nreturn \"missing\""),
         "MutabilityError"
     );
     assert_eq!(
-        eval_str("temp(1, 0) var t = 1\nvar a = t\ntry { var b = t } catch e { return e.kind }\nreturn \"yok\""),
+        eval_str("temp(1, 0) var t = 1\nvar a = t\ntry { var b = t } catch e { return e.kind }\nreturn \"missing\""),
         "TempExpiredError"
     );
     assert_eq!(
@@ -889,46 +888,46 @@ fn try_catch_all_error_kinds() {
         eval_str("try { return \"a\" + 1 } catch e { return e.kind }"),
         "TypeError"
     );
-    // Derleme zamanı TempError'ları çalışma zamanında yakalanamaz.
+    // Compile-time TempErrors cannot be caught at runtime.
     let e = run_err("try { temp.left(1) } catch e { }");
     assert_eq!(e.kind, ErrorKind::TempError);
 }
 
 #[test]
 fn try_catch_nested_and_breaking_out() {
-    // İç try yakalar; dış try'a gerek kalmaz.
+    // The inner try catches; the outer try is not needed.
     let src = r#"
 var out = ""
 try {
     try {
-        error("ic")
+        error("inner")
     } catch e {
-        out += "ic:" + e.message
+        out += "inner:" + e.message
     }
-    out += "|dis"
+    out += "|outer"
 } catch e {
-    out += "dis:" + e.message
+    out += "outer:" + e.message
 }
 return out
 "#;
-    assert_eq!(eval_str(src), "ic:ic|dis");
+    assert_eq!(eval_str(src), "inner:inner|outer");
 
-    // İç try yakalamazsa (catch içinde hata) dış yakalar.
+    // If the inner try does not catch (error inside catch), the outer one catches.
     let src = r#"
 try {
     try {
-        error("ic")
+        error("inner")
     } catch e {
-        error("catch-ici")
+        error("inside-catch")
     }
 } catch e2 {
     return e2.message
 }
-return "yok"
+return "missing"
 "#;
-    assert_eq!(eval_str(src), "catch-ici");
+    assert_eq!(eval_str(src), "inside-catch");
 
-    // Birden çok ardışık try birbirini etkilemez.
+    // Multiple consecutive try blocks do not affect each other.
     let src = r#"
 var out = ""
 try { error("1") } catch e { out += e.message }
@@ -941,7 +940,7 @@ return out
 
 #[test]
 fn try_catch_stack_balance_with_locals_and_expressions() {
-    // try içinde açılan local'ler ve yarım kalan ifade yığını temizlenir.
+    // Locals opened in try and the half-finished expression stack are cleaned up.
     let src = r#"
 var out = ""
 try {
@@ -952,11 +951,11 @@ try {
 } catch e {
     out += "c:" + e.kind
 }
-return out + ":son"
+return out + ":end"
 "#;
-    assert_eq!(eval_str(src), "c:TypeError:son");
+    assert_eq!(eval_str(src), "c:TypeError:end");
 
-    // Hata catch'in içinde oluşursa da yığın dengede kalır.
+    // The stack stays balanced even if an error occurs inside catch.
     let src = r#"
 var out = "a"
 try {
@@ -971,23 +970,23 @@ return out
 "#;
     assert_eq!(eval_str(src), "abc");
 
-    // catch'te return, try içindeki local'ler yığında kalmış olsa bile temizler.
+    // return in catch cleans up even if locals from try were left on the stack.
     let src = r#"
 try {
     var x = 1
     var y = 2
-    error("dur")
+    error("stop")
 } catch e {
     return e.message
 }
-return "yok"
+return "missing"
 "#;
-    assert_eq!(eval_str(src), "dur");
+    assert_eq!(eval_str(src), "stop");
 }
 
 #[test]
 fn try_break_and_continue_inside_loop() {
-    // try içinden break: yakalayıcı kapatılır, döngü kırılır.
+    // break from inside try: the handler is closed and the loop breaks.
     let src = r#"
 var out = ""
 for i = 0, i < 5, i++ {
@@ -1002,7 +1001,7 @@ return out
 "#;
     assert_eq!(eval_str(src), "01");
 
-    // try içinden continue: yakalayıcı kapatılır, sonraki hata yakalanmaz.
+    // continue from inside try: the handler is closed and a later error is not caught.
     let src = r#"
 var out = ""
 for i = 0, i < 4, i++ {
@@ -1017,7 +1016,7 @@ return out
 "#;
     assert_eq!(eval_str(src), "023");
 
-    // continue ile try'dan çıkıldıktan sonra oluşan hata catch'e düşmemeli.
+    // An error raised after leaving try via continue must not fall into catch.
     let src = r#"
 var i = 0
 while i < 2 {
@@ -1026,15 +1025,15 @@ while i < 2 {
         if i == 1 { continue }
     } catch e {
     }
-    error("disari")
+    error("outside")
 }
-return "yok"
+return "missing"
 "#;
     let e = run_err(src);
     assert_eq!(e.kind, ErrorKind::RuntimeError);
-    assert!(e.message.contains("disari"), "mesaj: {}", e.message);
+    assert!(e.message.contains("outside"), "message: {}", e.message);
 
-    // while içindeki try içinden break sonrası dışarıdaki hata yakalanmaz.
+    // After break from try inside while, an error outside is not caught.
     let src = r#"
 while true {
     try {
@@ -1042,22 +1041,22 @@ while true {
     } catch e {
     }
 }
-error("sonra")
+error("later")
 "#;
     let e = run_err(src);
     assert_eq!(e.kind, ErrorKind::RuntimeError);
-    assert!(e.message.contains("sonra"), "mesaj: {}", e.message);
+    assert!(e.message.contains("later"), "message: {}", e.message);
 }
 
 #[test]
 fn try_inside_loop_handlers_do_not_accumulate() {
-    // Döngüde her turda PushTry/PopTry dengelenir; yüzlerce tur sonrası
-    // hata hâlâ doğru yakalanır.
+    // Each iteration balances PushTry/PopTry; after hundreds of iterations
+    // the error is still caught correctly.
     let src = r#"
 var caught = 0
 for i = 0, i < 200, i++ {
     try {
-        if i % 2 == 0 { error("cift") }
+        if i % 2 == 0 { error("even") }
         caught++
     } catch e {
         caught += 10
@@ -1065,13 +1064,13 @@ for i = 0, i < 200, i++ {
 }
 return caught
 "#;
-    // 100 çift tur: her biri +10 (catch); 100 tek tur: her biri +1.
+    // 100 even iterations: +10 each (catch); 100 odd iterations: +1 each.
     assert_eq!(eval_str(src), "1100");
 }
 
 #[test]
 fn switch_inside_try_and_try_inside_switch() {
-    // switch içindeki break, try'ı kapatmaz (try dıştadır).
+    // break inside switch does not close try (try is outside).
     let src = r#"
 var out = ""
 try {
@@ -1079,15 +1078,15 @@ try {
         case 1 { out += "a"; break }
         case 2 { out += "b" }
     }
-    error("son")
+    error("end")
 } catch e {
     out += ":" + e.message
 }
 return out
 "#;
-    assert_eq!(eval_str(src), "a:son");
+    assert_eq!(eval_str(src), "a:end");
 
-    // switch case içindeki try'dan break: switch'ten çıkar, try kapanır.
+    // break from try inside a switch case: exits the switch and closes try.
     let src = r#"
 var out = ""
 switch 1 {
@@ -1098,17 +1097,17 @@ switch 1 {
         } catch e {
             out += "c"
         }
-        out += "yok"
+        out += "missing"
     }
     case 2 { out += "z" }
 }
-error("sonra")
+error("later")
 "#;
     let e = run_err(src);
     assert_eq!(e.kind, ErrorKind::RuntimeError);
-    assert!(e.message.contains("sonra"), "mesaj: {}", e.message);
+    assert!(e.message.contains("later"), "message: {}", e.message);
 
-    // switch case içindeki try'dan break sonrası aynı try'ın catch'i çalışmaz.
+    // After break from try inside a switch case, that try's catch does not run.
     let src = r#"
 var out = ""
 for i = 0, i < 3, i++ {
@@ -1120,7 +1119,7 @@ for i = 0, i < 3, i++ {
             } catch e {
                 out += "c"
             }
-            out += "yok"
+            out += "missing"
         }
     }
     out += ","
@@ -1132,8 +1131,8 @@ return out
 
 #[test]
 fn try_or_loop_inside_case_with_break_still_balanced() {
-    // switch içindeki for döngüsünden break yalnızca döngüyü kırar,
-    // sonraki case'ler değerlendirilmeye devam eder.
+        // break inside a for loop in a switch only breaks the loop;
+    // later cases keep being evaluated.
     let src = r#"
 var out = ""
 switch 2 {
@@ -1153,29 +1152,29 @@ return out
 }
 
 // ----------------------------------------------------------------------
-// Karma / entegrasyon benzeri
+// Mixed / integration-like
 // ----------------------------------------------------------------------
 
 #[test]
 fn combined_program_with_all_constructs() {
     let src = r#"
-var veri = ["ilk", "ikinci", ad = "lull", "0" = "string sifir"]
+var data = ["first", "second", name = "lull", "0" = "string zero"]
 var log = ""
 
-for k, v in pairs(veri) do {
+for k, v in pairs(data) do {
     log += toString(k) + "=" + toString(v) + ";"
 }
 
-var toplam = 0
+var total = 0
 for i = 1, i <= 4, i++ {
     if i == 3 { continue }
-    toplam += i
+    total += i
 }
-log += toString(toplam)
+log += toString(total)
 
-switch toplam {
-    case 8 { log += "|sekiz" }
-    case > 5 { log += "|buyuk" }
+switch total {
+    case 8 { log += "|eight" }
+    case > 5 { log += "|large" }
     default { log += "|d" }
 }
 
@@ -1187,7 +1186,7 @@ repeat {
 } until n >= 3
 
 try {
-    error("bitti")
+    error("done")
 } catch e {
     log += "|" + e.kind
 }
@@ -1196,6 +1195,6 @@ return log
 "#;
     assert_eq!(
         eval_str(src),
-        "0=ilk;1=ikinci;ad=lull;0=string sifir;7|buyukrr|RuntimeError"
+        "0=first;1=second;name=lull;0=string zero;7|largerr|RuntimeError"
     );
 }

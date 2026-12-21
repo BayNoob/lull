@@ -1,7 +1,7 @@
 {
   "name": "lull",
   "displayName": "lull",
-  "description": "lull (.lull) dili icin sozdizimi renklendirme, otomatik tamamlama, hover, snippet'ler ve renk temasi.",
+  "description": "Syntax highlighting, autocomplete, hover docs, snippets, and a color theme for the lull (.lull) language.",
   "version": "0.2.0",
   "publisher": "lull-lang",
   "license": "MIT",

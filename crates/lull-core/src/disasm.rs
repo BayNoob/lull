@@ -1,12 +1,12 @@
-//! `lull disasm`: derlenmiş bytecode'un okunabilir dökümü.
+//! `lull disasm`: human-readable dump of compiled bytecode.
 
 use crate::bytecode::*;
 
-/// Prototipi metinsel döküme çevirir (iç içe fonksiyon/metot prototipleri dahil).
+/// Renders a prototype as a textual dump (including nested function/method prototypes).
 ///
-/// Biçim:
+/// Format:
 /// ```text
-/// == kaynak :: ad (arity=0, locals=3) ==
+/// == source :: name (arity=0, locals=3) ==
 /// 0000  CONST         0 (42)  ; 1:5
 /// 0001  POP                   ; 1:5
 /// 0002  JUMP          -> 0007 ; 2:1
@@ -37,7 +37,7 @@ fn dump_proto(proto: &FunctionProto, out: &mut String) {
         out.push_str(&line_text);
         out.push('\n');
     }
-    // İç içe prototipleri (fonksiyonlar, metotlar, alan başlatıcılar) dök.
+    // Dump nested prototypes (functions, methods, field initializers).
     for c in &chunk.constants {
         if let Constant::Function(nested) = c {
             out.push('\n');

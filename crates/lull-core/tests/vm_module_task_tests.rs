@@ -1,5 +1,5 @@
-//! Faz 3 modül (`import`), standart kütüphane (`input`/`time`), `Engine`
-//! gömme API'si ve `task` (izole VM + kanal) testleri.
+//! Phase 3 module (`import`), standard library (`input`/`time`), `Engine`
+//! embedding API and `task` (isolated VM + channel) tests.
 
 mod common;
 
@@ -12,7 +12,7 @@ use lull_core::{Engine, LullError, Value};
 fn assert_kind(err: &LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
         err.kind, kind,
-        "beklenen {:?}, bulunan: {} (kaynak: {:?})",
+        "expected {:?}, found: {} (source: {:?})",
         kind, err, src
     );
 }
@@ -24,8 +24,8 @@ fn assert_kind(err: &LullError, kind: ErrorKind, src: &str) {
 #[test]
 fn import_explicit_return_value() {
     let host = RecordingHost::new();
-    host.set_module("cevap.lull", "return 40 + 2\n");
-    let v = run_ok_host(host.clone(), "var c = import(\"cevap.lull\")\nreturn c");
+    host.set_module("answer.lull", "return 40 + 2\n");
+    let v = run_ok_host(host.clone(), "var c = import(\"answer.lull\")\nreturn c");
     assert_eq!(v.to_display_string(), "42");
 }
 
@@ -33,111 +33,111 @@ fn import_explicit_return_value() {
 fn import_public_exports_table_and_private_hidden() {
     let host = RecordingHost::new();
     host.set_module(
-        "arac.lull",
+        "tool.lull",
         "\
-public var sayi = 5
-global var globalSayi = 9
-private var gizli = 100
-var yerel = 200
-public function ikiKat(x) { return x * gizli }
-function yerelFn() { return 1 }
+public var count = 5
+global var globalCount = 9
+private var hidden = 100
+var localVar = 200
+public function doubleIt(x) { return x * hidden }
+function localFn() { return 1 }
 return nil",
     );
-    // Not: yukarıdaki modülde açık `return nil` var; ayrı modülle export tablosu test edilir.
+    // Note: the module above has an explicit `return nil`; the export table is tested with a separate module.
     host.set_module(
-        "arac2.lull",
+        "tool2.lull",
         "\
-public var sayi = 5
-global var globalSayi = 9
-private var gizli = 100
-var yerel = 200
-public function ikiKat(x) { return x * gizli }
-function yerelFn() { return 1 }
+public var count = 5
+global var globalCount = 9
+private var hidden = 100
+var localVar = 200
+public function doubleIt(x) { return x * hidden }
+function localFn() { return 1 }
 ",
     );
     let src = "\
-var m = import(\"arac2\")
-var parcalar = [
-    toString(m.sayi),
-    toString(m.globalSayi),
-    toString(m.ikiKat(3)),
-    m.hasKey(\"gizli\") ? \"E\" : \"G\",
-    m.hasKey(\"yerel\") ? \"E\" : \"G\",
-    m.hasKey(\"yerelFn\") ? \"E\" : \"G\",
-    m.hasKey(\"sayi\") ? \"E\" : \"G\",
-    m.hasKey(\"ikiKat\") ? \"E\" : \"G\"
+var m = import(\"tool2\")
+var parts = [
+    toString(m.count),
+    toString(m.globalCount),
+    toString(m.doubleIt(3)),
+    m.hasKey(\"hidden\") ? \"Y\" : \"N\",
+    m.hasKey(\"localVar\") ? \"Y\" : \"N\",
+    m.hasKey(\"localFn\") ? \"Y\" : \"N\",
+    m.hasKey(\"count\") ? \"Y\" : \"N\",
+    m.hasKey(\"doubleIt\") ? \"Y\" : \"N\"
 ]
-var sonuc = \"\"
-for k, v in pairs(parcalar) {
-    sonuc = sonuc + (k == 0 ? \"\" : \",\") + toString(v)
+var result = \"\"
+for k, v in pairs(parts) {
+    result = result + (k == 0 ? \"\" : \",\") + toString(v)
 }
-return sonuc";
+return result";
     let v = run_ok_host(host, src);
-    assert_eq!(v.to_display_string(), "5,9,300,G,G,G,E,E");
+    assert_eq!(v.to_display_string(), "5,9,300,N,N,N,Y,Y");
 }
 
 #[test]
 fn import_explicit_return_ignores_exports() {
     let host = RecordingHost::new();
     host.set_module(
-        "karisik.lull",
-        "public var x = 1\nreturn \"acik\"\n",
+        "mixed.lull",
+        "public var x = 1\nreturn \"explicit\"\n",
     );
-    let v = run_ok_host(host, "return import(\"karisik\")");
-    assert_eq!(v.to_display_string(), "acik");
+    let v = run_ok_host(host, "return import(\"mixed\")");
+    assert_eq!(v.to_display_string(), "explicit");
 }
 
 #[test]
 fn import_cached_executed_once() {
     let host = RecordingHost::new();
-    host.set_module("birKez.lull", "print(\"yuklendi\")\nreturn 7\n");
+    host.set_module("once.lull", "print(\"loaded\")\nreturn 7\n");
     let src = "\
-var a = import(\"birKez\")
-var b = import(\"birKez\")
+var a = import(\"once\")
+var b = import(\"once\")
 return toString(a) + \":\" + toString(b)";
     let v = run_ok_host(host.clone(), src);
     assert_eq!(v.to_display_string(), "7:7");
-    assert_eq!(host.printed(), vec!["yuklendi"]);
+    assert_eq!(host.printed(), vec!["loaded"]);
 }
 
 #[test]
 fn import_cache_returns_same_table_identity() {
     let host = RecordingHost::new();
-    host.set_module("tablo.lull", "public var x = 1\n");
+    host.set_module("table.lull", "public var x = 1\n");
     let src = "\
-var a = import(\"tablo\")
-var b = import(\"tablo\")
+var a = import(\"table\")
+var b = import(\"table\")
 return a == b";
     let v = run_ok_host(host, src);
-    assert!(matches!(v, Value::Bool(true)), "true bekleniyordu: {:?}", v);
+    assert!(matches!(v, Value::Bool(true)), "expected true: {:?}", v);
 }
 
 #[test]
 fn import_auto_appends_lull_extension() {
     let host = RecordingHost::new();
-    host.set_module("uzanti.lull", "return \"uzanti-ok\"\n");
-    let v = run_ok_host(host, "return import(\"uzanti\")");
-    assert_eq!(v.to_display_string(), "uzanti-ok");
+    host.set_module("extension.lull", "return \"extension-ok\"\n");
+    let v = run_ok_host(host, "return import(\"extension\")");
+    assert_eq!(v.to_display_string(), "extension-ok");
 }
 
 #[test]
 fn import_missing_module_is_import_error() {
     let host = RecordingHost::new();
-    let (res, stack_len) = run_host(host, "var m = import(\"yok.lull\")");
-    let e = res.expect_err("hata bekleniyordu");
-    assert_eq!(stack_len, 0, "hata sonrasi yigin bos olmali");
-    assert_kind(&e, ErrorKind::ImportError, "import yok");
+    let (res, stack_len) = run_host(host, "var m = import(\"missing.lull\")");
+    let e = res.expect_err("expected an error");
+    assert_eq!(stack_len, 0, "stack must be empty after an error");
+    assert_kind(&e, ErrorKind::ImportError, "import missing");
 }
 
 #[test]
 fn import_missing_module_is_catchable() {
     let src = "\
 try {
-    var m = import(\"yok.lull\")
+    var m = import(\"missing.lull\")
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let host = RecordingHost::new();
     let v = run_ok_host(host, src);
     assert_eq!(v.to_display_string(), "ImportError");
@@ -149,32 +149,32 @@ fn import_cyclic_is_import_error() {
     host.set_module("a.lull", "var b = import(\"b.lull\")\nreturn 1\n");
     host.set_module("b.lull", "var a = import(\"a.lull\")\nreturn 2\n");
     let (res, stack_len) = run_host(host, "var x = import(\"a.lull\")\nreturn x");
-    let e = res.expect_err("dongusel import hata vermeliydi");
-    assert_eq!(stack_len, 0, "hata sonrasi yigin bos olmali");
-    assert_kind(&e, ErrorKind::ImportError, "dongusel import");
+    let e = res.expect_err("cyclic import should fail");
+    assert_eq!(stack_len, 0, "stack must be empty after an error");
+    assert_kind(&e, ErrorKind::ImportError, "cyclic import");
 }
 
 #[test]
 fn import_self_cycle_is_import_error() {
     let host = RecordingHost::new();
-    host.set_module("kendi.lull", "var x = import(\"kendi.lull\")\nreturn x\n");
-    let (res, stack_len) = run_host(host, "return import(\"kendi.lull\")");
-    let e = res.expect_err("kendini import hata vermeliydi");
+    host.set_module("self.lull", "var x = import(\"self.lull\")\nreturn x\n");
+    let (res, stack_len) = run_host(host, "return import(\"self.lull\")");
+    let e = res.expect_err("self import should fail");
     assert_eq!(stack_len, 0);
-    assert_kind(&e, ErrorKind::ImportError, "kendini import");
+    assert_kind(&e, ErrorKind::ImportError, "self import");
 }
 
 #[test]
 fn import_nested_module() {
     let host = RecordingHost::new();
-    host.set_module("ic.lull", "public function deger() { return 21 }\n");
+    host.set_module("inner.lull", "public function value() { return 21 }\n");
     host.set_module(
-        "dis.lull",
-        "var ic = import(\"ic.lull\")\npublic function ikiKat() { return ic.deger() * 2 }\n",
+        "outer.lull",
+        "var inner = import(\"inner.lull\")\npublic function doubleIt() { return inner.value() * 2 }\n",
     );
     let v = run_ok_host(
         host,
-        "var d = import(\"dis\")\nreturn d.ikiKat()",
+        "var d = import(\"outer\")\nreturn d.doubleIt()",
     );
     assert_eq!(v.to_display_string(), "42");
 }
@@ -185,14 +185,14 @@ fn import_module_function_accesses_private_global_via_closure() {
     host.set_module(
         "math_util.lull",
         "\
-public function topla(a: Number, b: Number): Number { return a + b }
-private var gizliCarpan: Number = 2
-public function ikiKat(x: Number): Number { return x * gizliCarpan }
+public function add(a: Number, b: Number): Number { return a + b }
+private var hiddenFactor: Number = 2
+public function doubleIt(x: Number): Number { return x * hiddenFactor }
 ",
     );
     let src = "\
 var m = import(\"math_util.lull\")
-return toString(m.topla(3, 4)) + \":\" + toString(m.ikiKat(5))";
+return toString(m.add(3, 4)) + \":\" + toString(m.doubleIt(5))";
     let v = run_ok_host(host, src);
     assert_eq!(v.to_display_string(), "7:10");
 }
@@ -201,24 +201,24 @@ return toString(m.topla(3, 4)) + \":\" + toString(m.ikiKat(5))";
 fn import_module_with_try_catch_inside() {
     let host = RecordingHost::new();
     host.set_module(
-        "yakala.lull",
-        "try { error(\"ic\") } catch e { return \"yakalandi:\" + e.message }\nreturn \"yok\"\n",
+        "catch_mod.lull",
+        "try { error(\"inner\") } catch e { return \"caught:\" + e.message }\nreturn \"missing\"\n",
     );
-    let v = run_ok_host(host, "return import(\"yakala\")");
-    assert_eq!(v.to_display_string(), "yakalandi:ic");
+    let v = run_ok_host(host, "return import(\"catch_mod\")");
+    assert_eq!(v.to_display_string(), "caught:inner");
 }
 
 #[test]
 fn import_error_inside_module_cleans_cache() {
     let host = RecordingHost::new();
-    host.set_module("bozuk.lull", "error(\"bozuk\")\n");
+    host.set_module("broken.lull", "error(\"broken\")\n");
     let src = "\
-var ilk = \"\"
-try { var x = import(\"bozuk\") } catch e { ilk = e.message }
-try { var y = import(\"bozuk\") } catch e { ilk = ilk + \"|\" + e.message }
-return ilk";
+var first = \"\"
+try { var x = import(\"broken\") } catch e { first = e.message }
+try { var y = import(\"broken\") } catch e { first = first + \"|\" + e.message }
+return first";
     let v = run_ok_host(host, src);
-    assert_eq!(v.to_display_string(), "bozuk|bozuk");
+    assert_eq!(v.to_display_string(), "broken|broken");
 }
 
 // ----------------------------------------------------------------------
@@ -229,26 +229,26 @@ return ilk";
 fn input_reads_from_host_mock() {
     let host = RecordingHost::new();
     host.push_input("Lull");
-    host.push_input("ikinci satir");
-    let src = "var a = input(\"Ad? \")\nvar b = input()\nreturn a + \":\" + b";
+    host.push_input("second line");
+    let src = "var a = input(\"Name? \")\nvar b = input()\nreturn a + \":\" + b";
     let v = run_ok_host(host, src);
-    assert_eq!(v.to_display_string(), "Lull:ikinci satir");
+    assert_eq!(v.to_display_string(), "Lull:second line");
 }
 
 #[test]
 fn input_host_error_is_runtime_error() {
     let host = RecordingHost::new();
     let (res, stack_len) = run_host(host, "var a = input()\nreturn a");
-    let e = res.expect_err("girdi yokken hata bekleniyordu");
+    let e = res.expect_err("expected an error when there is no input");
     assert_eq!(stack_len, 0);
-    assert_kind(&e, ErrorKind::RuntimeError, "input hatasi");
+    assert_kind(&e, ErrorKind::RuntimeError, "input error");
 }
 
 #[test]
 fn input_non_string_prompt_is_type_error() {
     let host = RecordingHost::new();
     let (res, _) = run_host(host, "input(5)");
-    let e = res.expect_err("TypeError bekleniyordu");
+    let e = res.expect_err("expected TypeError");
     assert_kind(&e, ErrorKind::TypeError, "input prompt");
 }
 
@@ -300,7 +300,7 @@ fn time_sleep_negative_and_nan_are_value_errors() {
     let host = RecordingHost::new();
     let (res, stack_len) = run_host(host, "time.sleep(-1)");
     assert_eq!(stack_len, 0);
-    assert_kind(&res.expect_err("ValueError"), ErrorKind::ValueError, "negatif sleep");
+    assert_kind(&res.expect_err("ValueError"), ErrorKind::ValueError, "negative sleep");
 
     let host = RecordingHost::new();
     let (res, stack_len) = run_host(host, "time.wait(0 / 0)");
@@ -326,28 +326,28 @@ fn time_arity_errors() {
 fn engine_register_native_and_builtin_shadowing() {
     let host = RecordingHost::new();
     let mut engine = Engine::new(host);
-    engine.register_native("topla3", |_ctx, args| {
-        let mut toplam = 0.0;
+    engine.register_native("sum3", |_ctx, args| {
+        let mut total = 0.0;
         for a in args {
             match a {
-                Value::Number(n) => toplam += *n,
+                Value::Number(n) => total += *n,
                 other => {
                     return Err(LullError::new(
                         ErrorKind::TypeError,
-                        format!("Number bekleniyordu, bulunan: {}", other.type_name()),
+                        format!("expected Number, found: {}", other.type_name()),
                     ))
                 }
             }
         }
-        Ok(Value::Number(toplam))
+        Ok(Value::Number(total))
     });
     engine.register_native("len", |_ctx, _args| Ok(Value::Number(99.0)));
     let v = engine
         .run(
-            "var a = topla3(1, 2, 3.5)\nvar b = len(\"abc\")\nreturn toString(a) + \":\" + toString(b)",
+            "var a = sum3(1, 2, 3.5)\nvar b = len(\"abc\")\nreturn toString(a) + \":\" + toString(b)",
             "engine.lull",
         )
-        .expect("engine calismaliydi");
+        .expect("engine should work");
     assert_eq!(v.to_display_string(), "6.5:99");
 }
 
@@ -355,73 +355,73 @@ fn engine_register_native_and_builtin_shadowing() {
 fn engine_register_fn_zero_to_four_args_and_return_types() {
     let host = RecordingHost::new();
     let mut engine = Engine::new(host);
-    engine.register_fn("sifir", || 7.0_f64);
-    engine.register_fn("bir", |a: f64| a * 2.0);
-    engine.register_fn("iki", |a: f64, b: f64| a + b);
-    engine.register_fn("uc", |a: f64, b: f64, c: f64| a + b + c);
-    engine.register_fn("dort", |a: f64, b: f64, c: f64, d: f64| a + b + c + d);
-    engine.register_fn("birlestir", |a: String, b: String| format!("{}-{}", a, b));
-    engine.register_fn("tersle", |x: bool| !x);
-    engine.register_fn("tamSayi", |x: i64| x * 3);
-    engine.register_fn("etiket", || "hazir");
-    let yan_etki = Arc::new(Mutex::new(0i64));
-    let yan_etki_c = Arc::clone(&yan_etki);
-    engine.register_native("kaydet", move |_ctx, args| {
-        let mut toplam = yan_etki_c.lock().unwrap();
+    engine.register_fn("zero", || 7.0_f64);
+    engine.register_fn("one", |a: f64| a * 2.0);
+    engine.register_fn("two", |a: f64, b: f64| a + b);
+    engine.register_fn("three", |a: f64, b: f64, c: f64| a + b + c);
+    engine.register_fn("four", |a: f64, b: f64, c: f64, d: f64| a + b + c + d);
+    engine.register_fn("join", |a: String, b: String| format!("{}-{}", a, b));
+    engine.register_fn("invert", |x: bool| !x);
+    engine.register_fn("wholeNumber", |x: i64| x * 3);
+    engine.register_fn("label", || "ready");
+    let side_effect = Arc::new(Mutex::new(0i64));
+    let side_effect_c = Arc::clone(&side_effect);
+    engine.register_native("record", move |_ctx, args| {
+        let mut total = side_effect_c.lock().unwrap();
         if let Some(Value::Number(n)) = args.first() {
-            *toplam += *n as i64;
+            *total += *n as i64;
         }
-        Ok(Value::Number(*toplam as f64))
+        Ok(Value::Number(*total as f64))
     });
     let src = "\
-var a = sifir()
-var b = bir(5)
-var c = iki(3, 4)
-var d = uc(1, 2, 3)
-var e = dort(1, 2, 3, 4)
-var s = birlestir(\"a\", \"b\")
-var t = tersle(false)
-var i = tamSayi(4)
-var et = etiket()
-kaydet(5)
-var k = kaydet(2)
+var a = zero()
+var b = one(5)
+var c = two(3, 4)
+var d = three(1, 2, 3)
+var e = four(1, 2, 3, 4)
+var s = join(\"a\", \"b\")
+var t = invert(false)
+var i = wholeNumber(4)
+var et = label()
+record(5)
+var k = record(2)
 return toString(a) + \",\" + toString(b) + \",\" + toString(c) + \",\" + toString(d) + \",\" + toString(e) + \",\" + s + \",\" + toString(t) + \",\" + toString(i) + \",\" + et + \",\" + toString(k)";
-    let v = engine.run(src, "engine.lull").expect("register_fn calismaliydi");
-    assert_eq!(v.to_display_string(), "7,10,7,6,10,a-b,true,12,hazir,7");
+    let v = engine.run(src, "engine.lull").expect("register_fn should work");
+    assert_eq!(v.to_display_string(), "7,10,7,6,10,a-b,true,12,ready,7");
 }
 
 #[test]
 fn engine_register_fn_arity_and_type_errors_are_type_errors() {
     let host = RecordingHost::new();
     let mut engine = Engine::new(host);
-    engine.register_fn("iki", |a: f64, b: f64| a + b);
+    engine.register_fn("two", |a: f64, b: f64| a + b);
     let e = engine
-        .run("iki(1)", "engine.lull")
-        .expect_err("eksik arguman hata vermeliydi");
-    assert_kind(&e, ErrorKind::TypeError, "fn arity az");
+        .run("two(1)", "engine.lull")
+        .expect_err("missing argument should fail");
+    assert_kind(&e, ErrorKind::TypeError, "fn arity low");
     let e = engine
-        .run("iki(1, 2, 3)", "engine.lull")
-        .expect_err("fazla arguman hata vermeliydi");
-    assert_kind(&e, ErrorKind::TypeError, "fn arity fazla");
+        .run("two(1, 2, 3)", "engine.lull")
+        .expect_err("too many arguments should fail");
+    assert_kind(&e, ErrorKind::TypeError, "fn arity high");
     let e = engine
-        .run("iki(1, \"x\")", "engine.lull")
-        .expect_err("tip uyusmazligi hata vermeliydi");
-    assert_kind(&e, ErrorKind::TypeError, "fn arg tip");
+        .run("two(1, \"x\")", "engine.lull")
+        .expect_err("type mismatch should fail");
+    assert_kind(&e, ErrorKind::TypeError, "fn arg type");
 }
 
 #[test]
 fn engine_registered_native_works_inside_threads() {
     let host = RecordingHost::new();
     let mut engine = Engine::new(host);
-    engine.register_fn("kare", |x: f64| x * x);
+    engine.register_fn("square", |x: f64| x * x);
     let src = "\
 var ch = task.channel()
-var t = task.spawn(function(c) { c.send(kare(9)) }, ch)
+var t = task.spawn(function(c) { c.send(square(9)) }, ch)
 t.start()
 var r = ch.recv()
 t.join()
 return r";
-    let v = engine.run(src, "engine.lull").expect("thread native calismaliydi");
+    let v = engine.run(src, "engine.lull").expect("thread native should work");
     assert_eq!(v.to_display_string(), "81");
 }
 
@@ -430,29 +430,29 @@ fn engine_check_and_disasm_helpers() {
     let host = RecordingHost::new();
     let engine = Engine::new(host);
     assert!(engine.check("var x = 1", "e.lull").is_ok());
-    assert!(engine.check("var x = veri.0", "e.lull").is_err());
+    assert!(engine.check("var x = data.0", "e.lull").is_err());
     let d = engine
         .disasm("function f() { return 1 }\nf()", "e.lull")
-        .expect("disasm calismaliydi");
+        .expect("disasm should work");
     assert!(d.contains("MAKE_CLOSURE"));
     assert!(d.contains(":: f "));
 }
 
 // ----------------------------------------------------------------------
-// task: kanal
+// task: channel
 // ----------------------------------------------------------------------
 
 #[test]
 fn task_channel_send_recv_try_recv() {
     let src = "\
 var ch = task.channel()
-var bos = ch.tryRecv()
+var empty = ch.tryRecv()
 ch.send(\"x\")
 ch.send(5)
-var ilk = ch.recv()
-var ikinci = ch.recv()
-var son = ch.tryRecv()
-return typeof(bos) + \":\" + ilk + \":\" + toString(ikinci) + \":\" + typeof(son)";
+var first = ch.recv()
+var second = ch.recv()
+var last = ch.tryRecv()
+return typeof(empty) + \":\" + first + \":\" + toString(second) + \":\" + typeof(last)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "nil:x:5:nil");
 }
@@ -461,15 +461,15 @@ return typeof(bos) + \":\" + ilk + \":\" + toString(ikinci) + \":\" + typeof(son
 fn task_channel_deep_copies_table_and_string() {
     let src = "\
 var ch = task.channel()
-var tablo = [1, 2]
+var table = [1, 2]
 var s = \"abc\"
-ch.send(tablo)
+ch.send(table)
 ch.send(s)
-tablo.push(3)
-tablo.(0) = 99
+table.push(3)
+table.(0) = 99
 var r = ch.recv()
-var metin = ch.recv()
-return toString(len(r)) + \":\" + toString(r.(0)) + \":\" + toString(r.(1)) + \":\" + metin";
+var text = ch.recv()
+return toString(len(r)) + \":\" + toString(r.(0)) + \":\" + toString(r.(1)) + \":\" + text";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "2:1:2:abc");
 }
@@ -485,7 +485,7 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "RuntimeError");
 }
@@ -501,7 +501,7 @@ fn task_channel_method_arity_errors() {
 }
 
 // ----------------------------------------------------------------------
-// task: thread yaşam döngüsü
+// task: thread lifecycle
 // ----------------------------------------------------------------------
 
 #[test]
@@ -509,7 +509,7 @@ fn task_spawn_ready_start_recv_join_done() {
     let src = "\
 var ch = task.channel()
 var t = task.spawn(function(c) {
-    c.send(\"bitti\")
+    c.send(\"done\")
 }, ch)
 var s0 = t.status()
 t.start()
@@ -518,7 +518,7 @@ var j = t.join()
 var s1 = t.status()
 return s0 + \":\" + msg + \":\" + typeof(j) + \":\" + s1";
     let (v, _) = run_ok(src);
-    assert_eq!(v.to_display_string(), "ready:bitti:nil:done");
+    assert_eq!(v.to_display_string(), "ready:done:nil:done");
 }
 
 #[test]
@@ -526,15 +526,15 @@ fn task_thread_with_time_wait_and_channel() {
     let src = "\
 var ch = task.channel()
 var t = task.thread(function(c) {
-    var gecen = time.wait(0.02)
-    c.send(\"gecen=\" + toString(gecen))
+    var elapsed = time.wait(0.02)
+    c.send(\"elapsed=\" + toString(elapsed))
 }, ch)
 t.start()
 var msg = ch.recv()
 t.join()
 return msg";
     let (v, host) = run_ok(src);
-    assert_eq!(v.to_display_string(), "gecen=0.02");
+    assert_eq!(v.to_display_string(), "elapsed=0.02");
     assert_eq!(host.sleep_secs_log(), vec![0.02]);
 }
 
@@ -562,7 +562,7 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "RuntimeError");
 }
@@ -578,7 +578,7 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "RuntimeError");
 }
@@ -587,7 +587,7 @@ return \"yok\"";
 fn task_uncaught_thread_error_propagates_at_join_and_catchable() {
     let src = "\
 var t = task.spawn(function() {
-    error(\"thread patladi\")
+    error(\"thread crashed\")
 })
 t.start()
 try {
@@ -595,19 +595,19 @@ try {
 } catch e {
     return e.kind + \":\" + e.message
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
-    assert_eq!(v.to_display_string(), "RuntimeError:thread patladi");
+    assert_eq!(v.to_display_string(), "RuntimeError:thread crashed");
 }
 
 #[test]
 fn task_thread_error_propagated_only_once() {
     let src = "\
-var t = task.spawn(function() { error(\"bir kez\") })
+var t = task.spawn(function() { error(\"once\") })
 t.start()
 try { t.join() } catch e { }
-var ikinci = t.join()
-return typeof(ikinci) + \":\" + t.status()";
+var second = t.join()
+return typeof(second) + \":\" + t.status()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "nil:done");
 }
@@ -635,7 +635,7 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "RuntimeError");
 }
@@ -659,7 +659,7 @@ return t.status()";
 fn task_cancel_done_and_cancelled_are_noops() {
     let src = "\
 var ch = task.channel()
-var t = task.spawn(function(c) { c.send(\"tamam\") }, ch)
+var t = task.spawn(function(c) { c.send(\"ok\") }, ch)
 t.start()
 ch.recv()
 t.join()
@@ -676,19 +676,19 @@ return s1 + \":\" + s2";
 
 #[test]
 fn task_status_running_observed_for_long_job() {
-    // Kanal üzerinden thread'i bloke etmeden "running" durumunu gözlemle:
-    // thread kanaldan izin beklerken ana thread status okur.
+    // Observe the "running" state without blocking the thread over the channel:
+    // the main thread reads status while the thread waits for permission.
     let src = "\
-var izin = task.channel()
-var hazir = task.channel()
+var permit = task.channel()
+var ready = task.channel()
 var t = task.spawn(function(iz, hz) {
-    hz.send(\"hazir\")
+    hz.send(\"ready\")
     iz.recv()
-}, izin, hazir)
+}, permit, ready)
 t.start()
-hazir.recv()
+ready.recv()
 var s = t.status()
-izin.send(\"devam\")
+permit.send(\"continue\")
 t.join()
 return s + \":\" + t.status()";
     let (v, _) = run_ok(src);
@@ -712,29 +712,29 @@ fn task_spawn_non_function_is_type_error() {
 fn task_shared_host_sees_thread_prints() {
     let host = RecordingHost::new();
     let src = "\
-var t = task.spawn(function() { print(\"threadten\") })
+var t = task.spawn(function() { print(\"from thread\") })
 t.start()
 t.join()
-print(\"anadan\")
+print(\"from main\")
 return 1";
     let _ = run_ok_host(host.clone(), src);
     let prints = host.printed();
-    assert!(prints.contains(&"threadten".to_string()), "prints: {:?}", prints);
-    assert!(prints.contains(&"anadan".to_string()), "prints: {:?}", prints);
+    assert!(prints.contains(&"from thread".to_string()), "prints: {:?}", prints);
+    assert!(prints.contains(&"from main".to_string()), "prints: {:?}", prints);
 }
 
 #[test]
 fn task_many_threads_and_stack_leak() {
     let src = "\
 var ch = task.channel()
-var toplam = 0
+var total = 0
 for i = 1, i <= 5, i++ {
     var t = task.spawn(function(c, n) { c.send(n * n) }, ch, i)
     t.start()
-    toplam = toplam + ch.recv()
+    total = total + ch.recv()
     t.join()
 }
-return toplam";
+return total";
     // 1+4+9+16+25 = 55
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "55");
@@ -751,15 +751,15 @@ fn examples_module_pair_run_with_mock_host() {
     let main_src = std::fs::read_to_string(root.join("main.lull")).unwrap();
     host.set_module("math_util.lull", &math_src);
     let v = run_ok_host(host.clone(), &main_src);
-    assert!(matches!(v, Value::Nil), "nil bekleniyordu: {:?}", v);
+    assert!(matches!(v, Value::Nil), "expected nil: {:?}", v);
     let text = host.text();
     for expected in [
-        "Toplam: 7",
-        "Iki kat: 10",
-        "BayNoob (75) -> yasiyor",
-        "msg=kanal-ok",
-        "Tamamlandi\t\"lull\"\\v0.1",
+        "Sum: 7",
+        "Double: 10",
+        "BayNoob (75) -> alive",
+        "msg=channel-ok",
+        "Done\t\"lull\"\\v0.1",
     ] {
-        assert!(text.contains(expected), "eksik satir {:?}:\n{}", expected, text);
+        assert!(text.contains(expected), "missing line {:?}:\n{}", expected, text);
     }
 }

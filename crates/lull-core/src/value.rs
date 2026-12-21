@@ -1,4 +1,4 @@
-//! `lull` çalışma zamanı değerleri.
+//! `lull` runtime values.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,31 +13,31 @@ use crate::host::Host;
 use crate::table::Table;
 use crate::task::{ChannelHandle, ThreadHandle};
 
-/// `task.spawn` / `task.thread` için thread üretici kapanışı.
+/// Thread factory closure for `task.spawn` / `task.thread`.
 pub type ThreadFactory = dyn Fn(&Value, &[Value]) -> Result<Value, LullError> + Send + Sync;
 
-/// Native fonksiyon çağrısı sırasında sağlanan bağlam.
+/// Context provided during a native function call.
 pub struct NativeCtx {
-    /// Dış dünya köprüsü.
+    /// Bridge to the outside world.
     pub host: Arc<dyn Host>,
-    /// Çağıran kaynak dosya adı.
+    /// Name of the calling source file.
     pub source_name: Arc<str>,
-    /// Thread üretici (yalnızca VM tarafından sağlanır).
+    /// Thread factory (provided only by the VM).
     pub thread_factory: Option<Arc<ThreadFactory>>,
 }
 
 impl NativeCtx {
-    /// Kaynak dosya adını (eski `Rc` bekleyen kod için) döndürür.
+    /// Returns the source file name (for code that still expects an `Rc`).
     pub fn source_rc(&self) -> Rc<str> {
         Rc::from(&*self.source_name)
     }
 }
 
-/// Native fonksiyon gövdesi.
+/// Native function body.
 pub type NativeFn =
     dyn Fn(&mut NativeCtx, &[Value]) -> Result<Value, LullError> + Send + Sync;
 
-/// Global olarak kayıtlı (veya Engine'e kaydedilmiş) native fonksiyon.
+/// A native function registered globally (or with the Engine).
 pub struct NativeFunction {
     pub name: Arc<str>,
     pub func: Arc<NativeFn>,
@@ -61,7 +61,7 @@ impl fmt::Debug for NativeFunction {
     }
 }
 
-/// Yerleşik metot türleri (String / Number / Table).
+/// Built-in method kinds (String / Number / Table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MethodKind {
     StrLen,
@@ -115,20 +115,20 @@ impl MethodKind {
     }
 }
 
-/// Alıcıya bağlı yerleşik metot (`veri.len()` gibi).
+/// Built-in method bound to a receiver (like `data.len()`).
 pub struct BoundNative {
     pub receiver: Value,
     pub method: MethodKind,
 }
 
-/// `for k, v in pairs(tbl)` yineleyicisi: girişte alınan snapshot üzerinde ilerler.
+/// `for k, v in pairs(tbl)` iterator: walks the snapshot taken at entry.
 pub struct PairIter {
     pub keys: Vec<Value>,
     pub values: Vec<Value>,
     pub index: usize,
 }
 
-/// Global değişken yuvası.
+/// Global variable slot.
 #[derive(Debug, Clone)]
 pub struct GlobalSlot {
     pub value: Value,
@@ -136,7 +136,7 @@ pub struct GlobalSlot {
     pub type_tag: Option<TypeTag>,
 }
 
-/// Global `temp` kotası.
+/// Global `temp` quota.
 #[derive(Debug, Clone, Copy)]
 pub struct GlobalTemp {
     pub read: Option<u32>,
@@ -144,7 +144,7 @@ pub struct GlobalTemp {
     pub is_val: bool,
 }
 
-/// Bir modül/çalışma biriminin global ortamı (izole VM'e aittir).
+/// Global environment of one module/execution unit (owned by an isolated VM).
 #[derive(Debug, Default)]
 pub struct GlobalEnv {
     pub globals: HashMap<Rc<str>, GlobalSlot>,
@@ -157,7 +157,7 @@ impl GlobalEnv {
     }
 }
 
-/// Derlenmiş closure: prototip + yakalanan hücreler + tanımlandığı global ortam.
+/// Compiled closure: prototype + captured cells + the global environment where it was defined.
 pub struct Closure {
     pub proto: Arc<FunctionProto>,
     pub upvalues: Vec<Rc<RefCell<Value>>>,
@@ -170,14 +170,14 @@ impl fmt::Debug for Closure {
     }
 }
 
-/// Bir sınıfın alan tanımı (çalışma zamanı).
+/// Field definition of a class (runtime).
 #[derive(Clone)]
 pub struct FieldDef {
     pub name: Arc<str>,
     pub is_public: bool,
     pub is_val: bool,
     pub type_tag: Option<TypeTag>,
-    /// Alan başlatıcı: `self` slot 0'da, parametresiz gizli closure.
+    /// Field initializer: a hidden zero-parameter closure with `self` in slot 0.
     pub init: Rc<Closure>,
 }
 
@@ -187,7 +187,7 @@ impl fmt::Debug for FieldDef {
     }
 }
 
-/// Sınıf metodu (çalışma zamanı).
+/// Class method (runtime).
 #[derive(Clone)]
 pub struct MethodDef {
     pub name: Arc<str>,
@@ -201,7 +201,7 @@ impl fmt::Debug for MethodDef {
     }
 }
 
-/// Çalışma zamanı sınıf değeri.
+/// Runtime class value.
 pub struct ClassValue {
     pub id: u64,
     pub name: Arc<str>,
@@ -216,7 +216,7 @@ impl fmt::Debug for ClassValue {
     }
 }
 
-/// Sınıf örneği.
+/// Class instance.
 pub struct Instance {
     pub class: Rc<ClassValue>,
     pub fields: RefCell<HashMap<Arc<str>, Value>>,
@@ -228,11 +228,11 @@ impl fmt::Debug for Instance {
     }
 }
 
-/// Bir örneğe bağlı metot referansı (`p.hasarAl`).
+/// A method reference bound to an instance (`p.takeDamage`).
 pub struct BoundMethod {
     pub receiver: Rc<Instance>,
     pub closure: Rc<Closure>,
-    /// Metodun tanımlı olduğu sınıf (private erişim bağlamı).
+    /// The class where the method is defined (private access context).
     pub class_id: u64,
 }
 
@@ -242,7 +242,7 @@ impl fmt::Debug for BoundMethod {
     }
 }
 
-/// Çalışma zamanı değeri.
+/// Runtime value.
 #[derive(Clone)]
 pub enum Value {
     Nil,
@@ -253,7 +253,7 @@ pub enum Value {
     Native(Arc<NativeFunction>),
     BoundNative(Rc<BoundNative>),
     Iter(Rc<RefCell<PairIter>>),
-    /// Closure tarafından yakalanan paylaşımlı yerel hücre.
+    /// Shared local cell captured by a closure.
     Cell(Rc<RefCell<Value>>),
     Closure(Rc<Closure>),
     BoundMethod(Rc<BoundMethod>),
@@ -272,7 +272,7 @@ impl Value {
         Value::String(Rc::from(s.as_str()))
     }
 
-    /// SPEC §3 tip adı (`typeof` sonucu).
+    /// SPEC §3 type name (`typeof` result).
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Nil => "nil",
@@ -292,12 +292,12 @@ impl Value {
         }
     }
 
-    /// SPEC §14.1: yalnızca `nil` ve `false` yanlıştır.
+    /// SPEC §14.1: only `nil` and `false` are falsy.
     pub fn truthy(&self) -> bool {
         !matches!(self, Value::Nil | Value::Bool(false))
     }
 
-    /// Tip duyarlı eşitlik (SPEC §7 `==`).
+    /// Type-aware equality (SPEC §7 `==`).
     pub fn eq_value(&self, other: &Value) -> bool {
         match (self, other) {
             (Value::Nil, Value::Nil) => true,
@@ -319,7 +319,7 @@ impl Value {
         }
     }
 
-    /// Kullanıcıya gösterilecek metin (SPEC §14.1 `print`/`toString`).
+    /// Text shown to the user (SPEC §14.1 `print`/`toString`).
     pub fn to_display_string(&self) -> String {
         match self {
             Value::Nil => "nil".to_string(),
@@ -340,7 +340,7 @@ impl Value {
         }
     }
 
-    /// Opsiyonel tip etiketiyle uyumlu mu? (`Any` her şeyle uyumlu.)
+    /// Does the value match the optional type tag? (`Any` matches everything.)
     pub fn matches_type(&self, tag: TypeTag) -> bool {
         match tag {
             TypeTag::Any => true,
@@ -361,7 +361,7 @@ impl Value {
     }
 }
 
-/// Number gösterimi: tam sayı değerli ve `|x| < 1e15` ise ondalıksız (`-0.0` → `0`).
+/// Number formatting: integer-valued and `|x| < 1e15` prints without a decimal point (`-0.0` → `0`).
 pub fn format_number(n: f64) -> String {
     if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
         if n == 0.0 {
@@ -405,10 +405,10 @@ impl fmt::Debug for Value {
     }
 }
 
-/// Tip uyuşmazlığı `TypeError` üretir.
+/// A type mismatch raises `TypeError`.
 pub fn type_error(expected: &str, got: &Value) -> LullError {
     LullError::new(
         ErrorKind::TypeError,
-        format!("{} bekleniyordu, bulunan: {}", expected, got.type_name()),
+        format!("expected {}, found: {}", expected, got.type_name()),
     )
 }

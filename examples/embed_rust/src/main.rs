@@ -1,13 +1,13 @@
-//! `lull-core` gömme örneği: özel `Host`, `register_fn`, `register_native`
-//! ve `with_max_steps` sandbox kullanımını gösterir.
+//! `lull-core` embedding example: shows a custom `Host`, `register_fn`,
+//! `register_native`, and `with_max_steps` sandbox usage.
 //!
-//! Çalıştırma: `cargo run -p lull-embed-example`
+//! Run: `cargo run -p lull-embed-example`
 
 use std::sync::Arc;
 
 use lull_core::{Engine, ErrorKind, Host, LullError, NativeCtx, Value};
 
-/// Dış dünyayı tamamen kapatan basit gömme host'u.
+/// A minimal embedding host that closes off the outside world completely.
 struct SandboxHost;
 
 impl Host for SandboxHost {
@@ -16,15 +16,15 @@ impl Host for SandboxHost {
     }
 
     fn input(&self, _prompt: &str) -> Result<String, String> {
-        Err("girdi kapali".to_string())
+        Err("input is disabled".to_string())
     }
 
     fn resolve_module(&self, _from: Option<&str>, target: &str) -> Result<String, String> {
-        Err(format!("modul erisimi kapali: {}", target))
+        Err(format!("module access is disabled: {}", target))
     }
 
     fn load_module(&self, resolved: &str) -> Result<String, String> {
-        Err(format!("modul okunamaz: {}", resolved))
+        Err(format!("module cannot be read: {}", resolved))
     }
 
     fn clock_secs(&self) -> f64 {
@@ -45,21 +45,21 @@ impl Host for SandboxHost {
 }
 
 const SCRIPT: &str = r#"
-var sonuc: Number = kare(9) + topla(2, 3)
-print("hesap=" + toString(sonuc))
-return sonuc
+var result: Number = square(9) + sum(2, 3)
+print("calc=" + toString(result))
+return result
 "#;
 
 fn main() {
     let mut engine = Engine::new(Arc::new(SandboxHost));
-    engine.register_fn("kare", |x: f64| x * x);
-    engine.register_native("topla", |_ctx: &mut NativeCtx, args: &[Value]| {
+    engine.register_fn("square", |x: f64| x * x);
+    engine.register_native("sum", |_ctx: &mut NativeCtx, args: &[Value]| {
         let mut total = 0.0;
         for a in args {
             let Value::Number(n) = a else {
                 return Err(LullError::new(
                     ErrorKind::TypeError,
-                    "topla yalnizca Number bekler",
+                    "sum accepts only Number values",
                 ));
             };
             total += n;
@@ -69,26 +69,26 @@ fn main() {
 
     match engine.run(SCRIPT, "embed.lull") {
         Ok(Value::Number(n)) if n == 86.0 => {
-            println!("embed tamam: sonuc={}", n);
+            println!("embed ok: result={}", n);
         }
         Ok(other) => {
-            eprintln!("beklenmeyen sonuc: {}", other.to_display_string());
+            eprintln!("unexpected result: {}", other.to_display_string());
             std::process::exit(1);
         }
         Err(e) => {
-            eprintln!("calisma hatasi: {}", e);
+            eprintln!("execution error: {}", e);
             std::process::exit(1);
         }
     }
 
-    // Adım limiti (sandbox fuel): sonsuz döngüyü RuntimeError ile keser.
+    // Step limit (sandbox fuel): stops an infinite loop with a RuntimeError.
     let mut limited = Engine::new(Arc::new(SandboxHost)).with_max_steps(50);
     match limited.run("loop(1000) { }", "sandbox.lull") {
         Err(e) if e.kind == ErrorKind::RuntimeError => {
-            println!("sandbox: adim limiti calisti ({})", e.kind);
+            println!("sandbox: step limit triggered ({})", e.kind);
         }
         other => {
-            eprintln!("sandbox beklentisi karsilanmadi: {:?}", other);
+            eprintln!("sandbox expectation not met: {:?}", other);
             std::process::exit(1);
         }
     }

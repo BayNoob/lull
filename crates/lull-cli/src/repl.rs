@@ -1,9 +1,9 @@
-//! `lull repl`: kalıcı global ortamla satır satır etkileşimli çalıştırma.
+//! `lull repl`: line-by-line interactive execution with a persistent global environment.
 //!
-//! Çok satırlı bloklar (`{ ... }`, `( ... )`, `[ ... ]`, `#[[ ... ]]`)
-//! tamamlanana kadar `... ` devam istemiyle toplanır. `exit`/`quit` veya EOF
-//! oturumu bitirir. `nil` sonuçları yazdırılmaz; hatalar stderr'e yazılır ve
-//! oturum devam eder.
+//! Multi-line blocks (`{ ... }`, `( ... )`, `[ ... ]`, `#[[ ... ]]`) are
+//! collected with the `... ` continuation prompt until they are complete.
+//! `exit`/`quit` or EOF ends the session. `nil` results are not printed; errors
+//! are written to stderr and the session continues.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
@@ -46,7 +46,7 @@ pub fn run() -> ExitCode {
             }
             Ok(_) => {}
             Err(e) => {
-                eprintln!("lull: girdi okunamadi: {}", e);
+                eprintln!("lull: could not read input: {}", e);
                 return ExitCode::from(1);
             }
         }
@@ -79,9 +79,10 @@ fn evaluate(session: &mut ReplSession, src: &str) {
     }
 }
 
-/// Kaynak, kapanmamış ayraç veya çok satırlı yorum içeriyorsa `true`.
-/// String ve yorum içindeki ayraçlar sayılmaz; tek satırlık string'ler
-/// yeni satırda kapanmış sayılır (lexer hatası hemen gösterilir).
+/// `true` if the source contains an unclosed delimiter or an unterminated
+/// multi-line comment. Delimiters inside strings and comments are not counted;
+/// single-line strings are considered closed at the newline (so lexer errors
+/// are reported immediately).
 fn is_incomplete(src: &str) -> bool {
     let bytes = src.as_bytes();
     let len = bytes.len();
@@ -153,20 +154,20 @@ mod tests {
         assert!(!is_incomplete("if true {\n  print(1)\n}\n"));
         assert!(is_incomplete("var a = [1, 2,\n"));
         assert!(!is_incomplete("var a = [1, 2]\n"));
-        assert!(is_incomplete("#[[ yorum\n"));
-        assert!(!is_incomplete("#[[ yorum ]] \nvar x = 1\n"));
+        assert!(is_incomplete("#[[ comment\n"));
+        assert!(!is_incomplete("#[[ comment ]] \nvar x = 1\n"));
     }
 
     #[test]
     fn braces_in_strings_and_comments_are_ignored() {
         assert!(!is_incomplete("var s = \"{\""));
         assert!(!is_incomplete("var s = \"\\\"{\""));
-        assert!(!is_incomplete("# ac yorum {\nvar x = 1"));
+        assert!(!is_incomplete("# open comment {\nvar x = 1"));
         assert!(is_incomplete("var s = \"}\"\nif true {\n"));
     }
 
     #[test]
     fn unclosed_string_is_not_treated_as_multiline() {
-        assert!(!is_incomplete("var s = \"kapanmadi"));
+        assert!(!is_incomplete("var s = \"unterminated"));
     }
 }

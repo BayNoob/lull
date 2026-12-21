@@ -1,14 +1,14 @@
-//! `lull` parser: token akışından AST üretir (SPEC §2-§12).
+//! `lull` parser: produces an AST from a token stream (SPEC §2-§12).
 //!
-//! Recursive-descent + Pratt benzeri öncelik tırmanışı. Tüm hatalar
-//! `LullError` (çoğunlukla `SyntaxError`, `temp.*` için `TempError`) döner.
+//! Recursive-descent + Pratt-like precedence climbing. All errors
+//! return `LullError` (mostly `SyntaxError`, `TempError` for `temp.*`).
 
 use crate::ast::*;
 use crate::error::{ErrorKind, LullError};
 use crate::token::{Token, TokenKind};
 
-/// Token akışını AST'ye çevirir. `tokens` `TokenKind::Eof` ile bitmelidir
-/// (lexer çıktısı bu garantiyi verir).
+/// Turns the token stream into an AST. `tokens` must end with `TokenKind::Eof`
+/// (the lexer output guarantees this).
 pub fn parse(_source_name: &str, tokens: &[Token]) -> Result<Program, LullError> {
     let mut p = Parser {
         toks: tokens,
@@ -18,7 +18,7 @@ pub fn parse(_source_name: &str, tokens: &[Token]) -> Result<Program, LullError>
     p.parse_program()
 }
 
-/// `break` / `continue` bağlam etiketi.
+/// `break` / `continue` context tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ctx {
     Loop,
@@ -33,7 +33,7 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     // ------------------------------------------------------------------
-    // Token yardımcıları
+    // Token helpers
     // ------------------------------------------------------------------
 
     fn last_idx(&self) -> usize {
@@ -99,7 +99,7 @@ impl<'a> Parser<'a> {
             Ok(self.advance())
         } else {
             let found = self.found();
-            self.err(format!("{} bekleniyordu, bulunan: {}", what, found))
+            self.err(format!("{} expected, found: {}", what, found))
         }
     }
 
@@ -109,12 +109,12 @@ impl<'a> Parser<'a> {
             Ok((name, tok))
         } else {
             let found = self.found();
-            self.err(format!("{} bekleniyordu, bulunan: {}", what, found))
+            self.err(format!("{} expected, found: {}", what, found))
         }
     }
 
     // ------------------------------------------------------------------
-    // Program / blok / statement
+    // Program / block / statement
     // ------------------------------------------------------------------
 
     fn parse_program(&mut self) -> Result<Program, LullError> {
@@ -124,13 +124,13 @@ impl<'a> Parser<'a> {
                 continue;
             }
             items.push(self.parse_stmt()?);
-            // Opsiyonel noktalı virgül.
+            // Optional semicolon.
             while self.eat(&TokenKind::Semicolon) {}
         }
         Ok(Program { items })
     }
 
-    /// `{ ... }` kontrol bloğu (blok gövdesi zorunlu).
+    /// `{ ... }` control block (block body is required).
     fn parse_block(&mut self) -> Result<Block, LullError> {
         self.expect(&TokenKind::LBrace, "'{'")?;
         self.parse_block_after_lbrace()
@@ -147,16 +147,16 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.is(&TokenKind::Eof) {
-                return self.err("Blok kapatilmadi: '}' bekleniyordu");
+                return self.err("Unterminated block: expected '}'");
             }
             stmts.push(self.parse_stmt()?);
-            // Opsiyonel `;`
+            // Optional `;`
             while self.eat(&TokenKind::Semicolon) {}
         }
         Ok(stmts)
     }
 
-    /// `then` / `do` opsiyonel anahtar kelimesi.
+    /// Optional `then` / `do` keyword.
     fn eat_optional_kw(&mut self, kind: &TokenKind) {
         if self.is(kind) {
             self.advance();
@@ -168,7 +168,7 @@ impl<'a> Parser<'a> {
         let line = start.line;
         let col = start.col;
 
-        // Görünürlük önekli bildirimler: `local/private/global/public var|val|function`
+        // Visibility-prefixed declarations: `local/private/global/public var|val|function`
         if matches!(
             self.peek_kind(),
             TokenKind::Local | TokenKind::Private | TokenKind::Global | TokenKind::Public
@@ -179,13 +179,13 @@ impl<'a> Parser<'a> {
 
         match self.peek_kind() {
             TokenKind::Temp => {
-                // `temp(...)` bildirimi mi, `temp.*(...)` ifadesi mi?
+                // Is it a `temp(...)` declaration or a `temp.*(...)` expression?
                 if self.is_at(1, &TokenKind::Dot) {
                     self.parse_expr_statement()
                 } else if self.is_at(1, &TokenKind::LParen) {
                     self.parse_temp_decl()
                 } else {
-                    self.err("'temp' yalnizca temp(r,w) bildirimi veya temp.left/set/add/lock olarak kullanilabilir")
+                    self.err("'temp' can only be used as a temp(r,w) declaration or temp.left/set/add/lock")
                 }
             }
             TokenKind::Var | TokenKind::Val => {
@@ -193,7 +193,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Function => {
                 if self.is_at(1, &TokenKind::LParen) {
-                    // `function(...) { ... }` ifade konumunda anonim fonksiyon.
+                    // `function(...) { ... }` anonymous function in expression position.
                     self.parse_expr_statement()
                 } else {
                     let vis = Visibility::default_visibility();
@@ -211,7 +211,7 @@ impl<'a> Parser<'a> {
                 self.check_no_trailing_stmt_expr()?;
                 if !self.ctx.iter().any(|c| matches!(c, Ctx::Loop | Ctx::Switch)) {
                     return Err(LullError::syntax(
-                        "'break' yalnizca dongu veya switch icinde kullanilabilir",
+                        "'break' can only be used inside a loop or switch",
                         line,
                         col,
                     ));
@@ -223,7 +223,7 @@ impl<'a> Parser<'a> {
                 self.check_no_trailing_stmt_expr()?;
                 if !self.ctx.iter().any(|c| matches!(c, Ctx::Loop)) {
                     return Err(LullError::syntax(
-                        "'continue' yalnizca dongu icinde kullanilabilir",
+                        "'continue' can only be used inside a loop",
                         line,
                         col,
                     ));
@@ -232,8 +232,8 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Return => {
                 self.advance();
-                // `return` degerli olabilir; `{ ... }` ifade konumundadir (closure).
-                // Deger yoktur: satir sonu, `}`, `;` veya dosya sonu.
+                // `return` may carry a value; `{ ... }` is in expression position (closure).
+                // No value: end of line, `}`, `;`, or end of file.
                 let value = if self.is(&TokenKind::RBrace)
                     || self.is(&TokenKind::Eof)
                     || self.is(&TokenKind::Semicolon)
@@ -250,7 +250,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `break` / `continue` sonrasında aynı satırda ifade olmamalıdır.
+    /// There must be no expression on the same line after `break` / `continue`.
     fn check_no_trailing_stmt_expr(&self) -> Result<(), LullError> {
         let t = self.peek();
         if t.newline_before
@@ -261,9 +261,9 @@ impl<'a> Parser<'a> {
         {
             return Ok(());
         }
-        // `break`/`continue` sonrası aynı satırda başka bir token var.
+        // Another token appears on the same line after `break`/`continue`.
         Err(LullError::syntax(
-            "'break'/'continue' sonrasinda ayni satirda ifade olamaz",
+            "no expression is allowed on the same line after 'break'/'continue'",
             t.line,
             t.col,
         ))
@@ -274,7 +274,7 @@ impl<'a> Parser<'a> {
         let (line, col) = (start.line, start.col);
         let expr = self.parse_expr()?;
 
-        // Atama: `hedef = / += / -= / *= / /= / %= / ^= deger`
+        // Assignment: `target = / += / -= / *= / /= / %= / ^= value`
         if let Some(op) = self.peek_assign_op() {
             self.advance();
             self.check_assign_target(&expr)?;
@@ -290,12 +290,12 @@ impl<'a> Parser<'a> {
             ));
         }
 
-        // Güncelleme: `hedef++` / `hedef--`
+        // Update: `target++` / `target--`
         if self.is(&TokenKind::PlusPlus) || self.is(&TokenKind::MinusMinus) {
             let inc = self.is(&TokenKind::PlusPlus);
             self.advance();
             self.check_assign_target(&expr)?;
-            // Update bir statement'tır; aynı satırda devam eden bir ifade olamaz.
+            // Update is a statement; no expression may follow on the same line.
             let after = self.peek();
             if !after.newline_before
                 && !matches!(
@@ -305,7 +305,7 @@ impl<'a> Parser<'a> {
             {
                 return Err(LullError::syntax(
                     format!(
-                        "'{}' sonrasinda beklenmeyen token: {}",
+                        "unexpected token after '{}': {}",
                         if inc { "++" } else { "--" },
                         after.kind.mnemonic()
                     ),
@@ -336,7 +336,7 @@ impl<'a> Parser<'a> {
         match &target.kind {
             ExprKind::Ident(_) | ExprKind::GetMember { .. } | ExprKind::GetIndex { .. } => Ok(()),
             _ => Err(LullError::syntax(
-                "Gecersiz atama hedefi: yalnizca degisken, .uyesi veya .(key) atanabilir",
+                "Invalid assignment target: only a variable, .member or .(key) can be assigned",
                 target.line,
                 target.col,
             )),
@@ -349,11 +349,11 @@ impl<'a> Parser<'a> {
         match tok.kind {
             TokenKind::Local | TokenKind::Private => Visibility::Private,
             TokenKind::Global | TokenKind::Public => Visibility::Public,
-            _ => unreachable!("parse_visibility_alias yalnizca gorunurluk token'i ile cagrilir"),
+            _ => unreachable!("parse_visibility_alias is only called with a visibility token"),
         }
     }
 
-    /// Görünürlük sonrası: `var`/`val` bildirimi ya da `function` bildirimi.
+    /// After visibility: a `var`/`val` declaration or a `function` declaration.
     fn parse_after_visibility(
         &mut self,
         vis: Visibility,
@@ -376,14 +376,14 @@ impl<'a> Parser<'a> {
             _ => {
                 let found = self.found();
                 self.err(format!(
-                    "'var', 'val' veya 'function' bekleniyordu, bulunan: {}",
+                    "'var', 'val' or 'function' expected, found: {}",
                     found
                 ))
             }
         }
     }
 
-    /// `temp(r, w)` bildirimi: `temp(...) [vis] var|val ad[: T] = expr`.
+    /// `temp(r, w)` declaration: `temp(...) [vis] var|val name[: T] = expr`.
     fn parse_temp_decl(&mut self) -> Result<Stmt, LullError> {
         let start = self.advance(); // temp
         let (line, col) = (start.line, start.col);
@@ -410,19 +410,19 @@ impl<'a> Parser<'a> {
             _ => {
                 let found = self.found();
                 return self.err(format!(
-                    "temp bildiriminden sonra 'var' veya 'val' bekleniyordu, bulunan: {}",
+                    "expected 'var' or 'val' after temp declaration, found: {}",
                     found
                 ));
             }
         };
 
-        // S-2/SPEC §5: `val` ile write kotasi yalnizca 0 (veya `_` degil) olabilir.
+        // S-2/SPEC §5: with `val`, the write quota can only be 0 (not `_`).
         if mutability == Mutability::Val {
             match quota.write {
                 Some(0) => {}
                 _ => {
                     return Err(LullError::syntax(
-                        "temp(...) val icin yazma kotasi 0 olmalidir",
+                        "temp(...) val requires a write quota of 0",
                         line,
                         col,
                     ));
@@ -430,7 +430,7 @@ impl<'a> Parser<'a> {
             }
         }
 
-        let (name, _name_tok) = self.expect_ident("Degisken adi")?;
+        let (name, _name_tok) = self.expect_ident("variable name")?;
         let ty = self.parse_optional_type()?;
         self.expect(&TokenKind::Eq, "'='")?;
         let init = self.parse_expr()?;
@@ -448,12 +448,12 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// `( read , write )` — her biri `_` veya negatif olmayan tam sayi literal.
+    /// `( read , write )` — each is `_` or a non-negative integer literal.
     fn parse_temp_quota(&mut self) -> Result<TempQuota, LullError> {
         self.expect(&TokenKind::LParen, "'('")?;
-        let read = self.parse_quota_value("temp okuma kotasi")?;
+        let read = self.parse_quota_value("temp read quota")?;
         self.expect(&TokenKind::Comma, "','")?;
-        let write = self.parse_quota_value("temp yazma kotasi")?;
+        let write = self.parse_quota_value("temp write quota")?;
         self.expect(&TokenKind::RParen, "')'")?;
         Ok(TempQuota { read, write })
     }
@@ -469,7 +469,7 @@ impl<'a> Parser<'a> {
                 let v = number_to_u32(*n).ok_or_else(|| {
                     LullError::syntax(
                         format!(
-                            "{} negatif olmayan tam sayi veya '_' olmalidir, bulunan: {}",
+                            "{} must be a non-negative integer or '_', found: {}",
                             what, n
                         ),
                         tok.line,
@@ -482,14 +482,14 @@ impl<'a> Parser<'a> {
             _ => {
                 let found = tok.kind.mnemonic();
                 self.err(format!(
-                    "{} negatif olmayan tam sayi veya '_' olmalidir, bulunan: {}",
+                    "{} must be a non-negative integer or '_', found: {}",
                     what, found
                 ))
             }
         }
     }
 
-    /// `var`/`val` bildirimi (mevcut token `var` ya da `val`).
+    /// `var`/`val` declaration (current token is `var` or `val`).
     fn parse_var_decl(
         &mut self,
         visibility: Visibility,
@@ -501,21 +501,21 @@ impl<'a> Parser<'a> {
         } else {
             Mutability::Var
         };
-        let (name, _name_tok) = self.expect_ident("Degisken adi")?;
-        // Tek isim kurali: `var a, b = ...` yasak.
+        let (name, _name_tok) = self.expect_ident("variable name")?;
+        // Single-name rule: `var a, b = ...` is forbidden.
         if self.is(&TokenKind::Comma) {
-            return self.err("Tek bildirimde yalnizca bir degisken adi olabilir");
+            return self.err("A declaration can have only one variable name");
         }
         let ty = self.parse_optional_type()?;
-        self.expect(&TokenKind::Eq, "'=' (degisken baslatmasi zorunlu)")?;
+        self.expect(&TokenKind::Eq, "'=' (variable initializer is required)")?;
         let init = self.parse_expr()?;
 
-        // `val x = 1, 5` gibi virgülle devam yasak.
+        // A trailing comma such as `val x = 1, 5` is forbidden.
         if self.is(&TokenKind::Comma) {
             let t = self.peek().clone();
             return self.err_at(
                 &t,
-                "Bildirimde virgul kullanilamaz; tek isim ve tek baslatici ifade olmalidir",
+                "A comma cannot be used in a declaration; one name and one initializer expression are required",
             );
         }
 
@@ -544,19 +544,19 @@ impl<'a> Parser<'a> {
                     self.advance();
                     Ok(t)
                 }
-                None => self.err_at(&tok, format!("Bilinmeyen tip: '{}'", name)),
+                None => self.err_at(&tok, format!("Unknown type: '{}'", name)),
             },
             _ => {
                 let found = tok.kind.mnemonic();
-                self.err_at(&tok, format!("Tip adi bekleniyordu, bulunan: {}", found))
+                self.err_at(&tok, format!("Type name expected, found: {}", found))
             }
         }
     }
 
-    /// İsimli fonksiyon: `function Ad(params)[: Ret] { ... }`.
+    /// Named function: `function Name(params)[: Ret] { ... }`.
     fn parse_fn_decl(&mut self, visibility: Visibility) -> Result<FnDecl, LullError> {
         self.expect(&TokenKind::Function, "'function'")?;
-        let (name, _name_tok) = self.expect_ident("Fonksiyon adi")?;
+        let (name, _name_tok) = self.expect_ident("function name")?;
         let (params, return_type) = self.parse_fn_signature_and_body_header()?;
         let body = self.parse_fn_body()?;
         Ok(FnDecl {
@@ -568,7 +568,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `(paramlar)[: Ret]` kısmını ayrıştırır (gövde `{`'sinden önce).
+    /// Parses the `(params)[: Ret]` part (before the body `{`).
     fn parse_fn_signature_and_body_header(
         &mut self,
     ) -> Result<(Vec<Param>, Option<TypeTag>), LullError> {
@@ -582,10 +582,10 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         while !self.is(&TokenKind::RParen) {
             if self.is(&TokenKind::Eof) {
-                return self.err("Parametre listesi kapatilmadi: ')' bekleniyordu");
+                return self.err("Unterminated parameter list: expected ')'");
             }
-            let (name, _tok) = self.expect_ident("Parametre adi")?;
-            // Parametre adlarinin tekrarı parser'da hata degil (runtime/derleyici karari).
+            let (name, _tok) = self.expect_ident("parameter name")?;
+            // Duplicate parameter names are not a parser error (left to runtime/compiler).
             let ty = self.parse_optional_type()?;
             let default = if self.eat(&TokenKind::Eq) {
                 Some(self.parse_expr()?)
@@ -605,7 +605,7 @@ impl<'a> Parser<'a> {
         Ok(params)
     }
 
-    /// Fonksiyon gövdesi: bağlam yığını sıfırlanır (`break`/`continue` dışarı sızmaz).
+    /// Function body: the context stack is reset (`break`/`continue` does not leak out).
     fn parse_fn_body(&mut self) -> Result<Block, LullError> {
         let saved = std::mem::take(&mut self.ctx);
         let res = self.parse_block();
@@ -677,7 +677,7 @@ impl<'a> Parser<'a> {
         Ok(Stmt::new(StmtKind::Repeat { body, until }, line, col))
     }
 
-    /// Döngü gövdesi: bağlam yığınına `Loop` eklenir.
+    /// Loop body: `Loop` is pushed onto the context stack.
     fn parse_loop_body(&mut self) -> Result<Block, LullError> {
         self.ctx.push(Ctx::Loop);
         let res = self.parse_block();
@@ -688,11 +688,11 @@ impl<'a> Parser<'a> {
     fn parse_for(&mut self) -> Result<Stmt, LullError> {
         let kw = self.advance(); // for
         let (line, col) = (kw.line, kw.col);
-        let (first, _first_tok) = self.expect_ident("Dongu degiskeni")?;
+        let (first, _first_tok) = self.expect_ident("loop variable")?;
 
-        // `for k, v in pairs(tbl)` (ForIn) mi, `for i [: T] = init, cond, step` (ForC) mi?
+        // `for k, v in pairs(tbl)` (ForIn) or `for i [: T] = init, cond, step` (ForC)?
         if self.eat(&TokenKind::Comma) {
-            let (value, _value_tok) = self.expect_ident("Deger degiskeni")?;
+            let (value, _value_tok) = self.expect_ident("value variable")?;
             self.expect(&TokenKind::In, "'in'")?;
             let iterable = self.parse_for_in_iterable()?;
             self.eat_optional_kw(&TokenKind::Do);
@@ -711,16 +711,16 @@ impl<'a> Parser<'a> {
 
         if self.is(&TokenKind::In) {
             return self.err(
-                "For-in formu 'for anahtar, deger in pairs(tablo)' seklinde olmalidir",
+                "The for-in form must be 'for key, value in pairs(table)'",
             );
         }
 
         let ty = self.parse_optional_type()?;
         self.expect(&TokenKind::Eq, "'='")?;
         let init = self.parse_expr()?;
-        self.expect(&TokenKind::Comma, "',' (for baslatma sonrasi)")?;
+        self.expect(&TokenKind::Comma, "',' (after for initializer)")?;
         let cond = self.parse_expr()?;
-        self.expect(&TokenKind::Comma, "',' (for kosulu sonrasi)")?;
+        self.expect(&TokenKind::Comma, "',' (after for condition)")?;
         let step = self.parse_for_step()?;
         self.eat_optional_kw(&TokenKind::Do);
         let body = self.parse_loop_body()?;
@@ -738,24 +738,24 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// `in` sonrası yalnızca `pairs(expr)` kabul edilir.
+    /// Only `pairs(expr)` is accepted after `in`.
     fn parse_for_in_iterable(&mut self) -> Result<Expr, LullError> {
         let tok = self.peek().clone();
         let is_pairs = matches!(&tok.kind, TokenKind::Ident(name) if name == "pairs");
         if !is_pairs {
             return self.err_at(
                 &tok,
-                "for-in yalnizca 'pairs(tablo)' formunu destekler",
+                "for-in only supports the 'pairs(table)' form",
             );
         }
         let (name, name_tok) = self.expect_ident("'pairs'")?;
         if !self.is(&TokenKind::LParen) || self.peek().newline_before {
-            return self.err("'pairs' hemen '(' ile cagrilmalidir");
+            return self.err("'pairs' must be called immediately with '('");
         }
         self.advance(); // (
         let arg = self.parse_expr()?;
         if self.is(&TokenKind::Comma) {
-            return self.err("pairs() tam olarak bir arguman alir");
+            return self.err("pairs() takes exactly one argument");
         }
         self.expect(&TokenKind::RParen, "')'")?;
         Ok(Expr::new(
@@ -768,7 +768,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// `for` adım ifadesi: `Update` / `Assign` / `Expr` stmt.
+    /// `for` step statement: `Update` / `Assign` / `Expr` stmt.
     fn parse_for_step(&mut self) -> Result<Stmt, LullError> {
         let start = self.peek().clone();
         let (line, col) = (start.line, start.col);
@@ -799,7 +799,7 @@ impl<'a> Parser<'a> {
     fn parse_switch(&mut self) -> Result<Stmt, LullError> {
         let kw = self.advance(); // switch
         let (line, col) = (kw.line, kw.col);
-        // `switch { ... }` => koşul modu; `switch expr { ... }` => değer modu.
+        // `switch { ... }` => condition mode; `switch expr { ... }` => value mode.
         let subject = if self.is(&TokenKind::LBrace) {
             None
         } else {
@@ -838,12 +838,12 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.is(&TokenKind::Eof) {
-                return self.err("switch blogu kapatilmadi: '}' bekleniyordu");
+                return self.err("Unterminated switch block: expected '}'");
             }
             match self.peek_kind() {
                 TokenKind::Case => {
                     if default.is_some() {
-                        return self.err("'default' dalindan sonra 'case' gelemez");
+                        return self.err("'case' cannot come after the 'default' branch");
                     }
                     let case_kw = self.advance();
                     let tests = self.parse_case_tests(value_mode)?;
@@ -857,7 +857,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Default => {
                     if default.is_some() {
-                        return self.err("switch icinde yalnizca bir 'default' olabilir");
+                        return self.err("a switch can have only one 'default'");
                     }
                     self.advance();
                     let body = self.parse_block()?;
@@ -866,7 +866,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     let found = self.found();
                     return self.err(format!(
-                        "switch govdesinde yalnizca 'case' veya 'default' olabilir, bulunan: {}",
+                        "a switch body can contain only 'case' or 'default', found: {}",
                         found
                     ));
                 }
@@ -876,8 +876,8 @@ impl<'a> Parser<'a> {
         Ok((cases, default))
     }
 
-    /// `case` sonrası testler. Koşul modunda tek tam ifade; değer modunda
-    /// virgülle ayrılmış `Eq` / `Rel` testleri.
+    /// Tests after `case`. In condition mode a single full expression; in value mode
+    /// comma-separated `Eq` / `Rel` tests.
     fn parse_case_tests(&mut self, value_mode: bool) -> Result<Vec<CaseTest>, LullError> {
         if !value_mode {
             let e = self.parse_expr()?;
@@ -904,7 +904,7 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.is(&TokenKind::LBrace) {
-                return self.err("'case' sonrasi virgulden sonra test ifadesi bekleniyordu");
+                return self.err("expected a test expression after the comma following 'case'");
             }
         }
         Ok(tests)
@@ -915,7 +915,7 @@ impl<'a> Parser<'a> {
         let (line, col) = (kw.line, kw.col);
         let body = self.parse_block()?;
         self.expect(&TokenKind::Catch, "'catch'")?;
-        let (catch_name, _catch_tok) = self.expect_ident("catch hata degiskeni adi")?;
+        let (catch_name, _catch_tok) = self.expect_ident("catch error variable name")?;
         let catch_body = self.parse_block()?;
         Ok(Stmt::new(
             StmtKind::Try {
@@ -929,7 +929,7 @@ impl<'a> Parser<'a> {
     }
 
     // ------------------------------------------------------------------
-    // İfadeler (öncelik sırası SPEC §7)
+    // Expressions (precedence order in SPEC §7)
     // ------------------------------------------------------------------
 
     fn parse_expr(&mut self) -> Result<Expr, LullError> {
@@ -1047,7 +1047,7 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    /// Tekli `-` ve `not`: `^`'den daha düşük öncelikli (`-2^2 == -(2^2)`).
+    /// Unary `-` and `not`: lower precedence than `^` (`-2^2 == -(2^2)`).
     fn parse_unary(&mut self) -> Result<Expr, LullError> {
         match self.peek_kind() {
             TokenKind::Minus => {
@@ -1072,7 +1072,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `^` sağa ilişkili: `2^3^2 == 2^(3^2)`; sağ operand unary kabul eder (`2^-3`).
+    /// `^` is right-associative: `2^3^2 == 2^(3^2)`; the right operand accepts unary (`2^-3`).
     fn parse_power(&mut self) -> Result<Expr, LullError> {
         let left = self.parse_postfix()?;
         if self.is(&TokenKind::Caret) {
@@ -1083,12 +1083,12 @@ impl<'a> Parser<'a> {
         Ok(left)
     }
 
-    /// Postfix zinciri: `.ident`, `.(expr)`, aynı satırdaki `(args)`.
+    /// Postfix chain: `.ident`, `.(expr)`, `(args)` on the same line.
     fn parse_postfix(&mut self) -> Result<Expr, LullError> {
         let mut expr = self.parse_primary()?;
         loop {
             if self.is(&TokenKind::Dot) {
-                // `.` satır sonundan sonra da devam edebilir.
+                // `.` may continue after the end of a line.
                 self.advance();
                 let next = self.peek().clone();
                 match &next.kind {
@@ -1122,14 +1122,14 @@ impl<'a> Parser<'a> {
                     TokenKind::Number(n) => {
                         return self.err_at(
                             &next,
-                            format!("Sayi key icin parantez kullan: .({})", n),
+                            format!("Use parentheses for a number key: .({})", n),
                         );
                     }
                     _ => {
                         return self.err_at(
                             &next,
                             format!(
-                                "'.' sonrasinda ad veya (ifade) bekleniyordu, bulunan: {}",
+                                "expected a name or (expression) after '.', found: {}",
                                 next.kind.mnemonic()
                             ),
                         );
@@ -1139,7 +1139,7 @@ impl<'a> Parser<'a> {
             }
 
             if self.is(&TokenKind::LParen) {
-                // Aynı satır çağrı kuralı: `f\n(1)` çağrı değildir.
+                // Same-line call rule: `f\n(1)` is not a call.
                 if self.peek().newline_before {
                     break;
                 }
@@ -1158,19 +1158,19 @@ impl<'a> Parser<'a> {
             }
 
             if self.is(&TokenKind::LBracket) && !self.peek().newline_before {
-                return self.err("lull'da erisim [] degil .() ile yapilir");
+                return self.err("in lull, access uses .() not []");
             }
             break;
         }
         Ok(expr)
     }
 
-    /// Çağrı argümanları (açılış `(` tüketilmiş, kapanış `)` beklenir).
+    /// Call arguments (opening `(` consumed, closing `)` expected).
     fn parse_call_args(&mut self) -> Result<Vec<Expr>, LullError> {
         let mut args = Vec::new();
         while !self.is(&TokenKind::RParen) {
             if self.is(&TokenKind::Eof) {
-                return self.err("Cagri kapatilmadi: ')' bekleniyordu");
+                return self.err("Unterminated call: expected ')'");
             }
             args.push(self.parse_expr()?);
             if !self.eat(&TokenKind::Comma) {
@@ -1219,7 +1219,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LBracket => self.parse_table(),
             TokenKind::LBrace => {
-                // İfade konumundaki `{ ... }` => 0 parametreli anonim fonksiyon.
+                // `{ ... }` in expression position => zero-parameter anonymous function.
                 let body = self.parse_fn_body()?;
                 Ok(Expr::new(
                     ExprKind::Function {
@@ -1260,7 +1260,7 @@ impl<'a> Parser<'a> {
             TokenKind::Temp => self.parse_temp_op(),
             _ => self.err_at(
                 &tok,
-                format!("Ifade bekleniyordu, bulunan: {}", tok.kind.mnemonic()),
+                format!("Expression expected, found: {}", tok.kind.mnemonic()),
             ),
         }
     }
@@ -1275,13 +1275,13 @@ impl<'a> Parser<'a> {
 
         while !self.is(&TokenKind::RBracket) {
             if self.is(&TokenKind::Eof) {
-                return self.err("Table literali kapatilmadi: ']' bekleniyordu");
+                return self.err("Unterminated table literal: expected ']'");
             }
             if self.is(&TokenKind::Colon) {
-                return self.err("Table icinde ':' kullanilamaz; key atamasi icin '=' kullanin");
+                return self.err("':' cannot be used inside a table; use '=' for key assignment");
             }
 
-            // `ad = expr` / `"ad" = expr` => Named
+            // `name = expr` / `"name" = expr` => Named
             let named_key: Option<String> = match self.peek_kind() {
                 TokenKind::Ident(s) if self.is_at(1, &TokenKind::Eq) => Some(s.clone()),
                 TokenKind::String(s) if self.is_at(1, &TokenKind::Eq) => Some(s.clone()),
@@ -1297,19 +1297,19 @@ impl<'a> Parser<'a> {
                 self.advance(); // (
                 let key = self.parse_expr()?;
                 self.expect(&TokenKind::RParen, "')'")?;
-                self.expect(&TokenKind::Eq, "'=' (dinamik key degeri)")?;
+                self.expect(&TokenKind::Eq, "'=' (dynamic key value)")?;
                 let value = self.parse_expr()?;
                 entries.push(TableEntry::Dynamic { key, value });
             } else {
                 let e = self.parse_expr()?;
                 if self.is(&TokenKind::Eq) {
                     return self.err(
-                        "Table icinde gecersiz atama; dinamik key icin (ifade) = deger kullanin",
+                        "Invalid assignment inside a table; use (expression) = value for a dynamic key",
                     );
                 }
                 if self.is(&TokenKind::Colon) {
                     return self.err(
-                        "Table icinde ':' kullanilamaz; key atamasi icin '=' kullanin",
+                        "':' cannot be used inside a table; use '=' for key assignment",
                     );
                 }
                 entries.push(TableEntry::Positional(e));
@@ -1331,7 +1331,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// Geçerli konumdaki `(` grubunun hemen ardından `=` geliyor mu?
+    /// Is the `(` group at the current position immediately followed by `=`?
     fn paren_group_followed_by_eq(&self) -> bool {
         let mut depth: i32 = 0;
         let mut k = self.pos;
@@ -1356,7 +1356,7 @@ impl<'a> Parser<'a> {
     }
 
     // ------------------------------------------------------------------
-    // temp.* özel formları (SPEC §5)
+    // temp.* special forms (SPEC §5)
     // ------------------------------------------------------------------
 
     fn parse_temp_op(&mut self) -> Result<Expr, LullError> {
@@ -1364,11 +1364,11 @@ impl<'a> Parser<'a> {
         if !self.is(&TokenKind::Dot) {
             return self.err_at(
                 &temp_tok,
-                "'temp' yalnizca temp(r,w) bildirimi veya temp.left/set/add/lock olarak kullanilabilir",
+                "'temp' can only be used as a temp(r,w) declaration or temp.left/set/add/lock",
             );
         }
         self.advance(); // .
-        let (name, name_tok) = self.expect_ident("temp yardimcisi adi (left/set/add/lock)")?;
+        let (name, name_tok) = self.expect_ident("temp helper name (left/set/add/lock)")?;
         let op = match name.as_str() {
             "left" => TempOpKind::Left,
             "set" => TempOpKind::Set,
@@ -1378,7 +1378,7 @@ impl<'a> Parser<'a> {
                 return self.err_at(
                     &name_tok,
                     format!(
-                        "Bilinmeyen temp yardimcisi: '{}' (left/set/add/lock)",
+                        "Unknown temp helper: '{}' (left/set/add/lock)",
                         other
                     ),
                 );
@@ -1386,13 +1386,13 @@ impl<'a> Parser<'a> {
         };
 
         if !self.is(&TokenKind::LParen) {
-            return self.err("temp yardimcisi hemen '(' ile cagrilmalidir");
+            return self.err("temp helper must be called immediately with '('");
         }
         self.advance(); // (
         let mut args = Vec::new();
         while !self.is(&TokenKind::RParen) {
             if self.is(&TokenKind::Eof) {
-                return self.err("temp cagrisi kapatilmadi: ')' bekleniyordu");
+                return self.err("Unterminated temp call: expected ')'");
             }
             args.push(self.parse_expr()?);
             if !self.eat(&TokenKind::Comma) {
@@ -1412,9 +1412,10 @@ impl<'a> Parser<'a> {
             return Err(LullError::at(
                 ErrorKind::TempError,
                 format!(
-                    "temp.{} tam olarak {} arguman alir, verilen: {}",
+                    "temp.{} takes exactly {} argument{}, got: {}",
                     name,
                     expected,
+                    if expected == 1 { "" } else { "s" },
                     args.len()
                 ),
                 temp_tok.line,
@@ -1422,14 +1423,14 @@ impl<'a> Parser<'a> {
             ));
         }
 
-        // İlk argüman: temp degiskeni identifier'i ( `_` olamaz ).
+        // First argument: a temp variable identifier (cannot be `_`).
         let target = match &args[0].kind {
             ExprKind::Ident(s) if s != "_" => Box::new(args[0].clone()),
             _ => {
                 return Err(LullError::at(
                     ErrorKind::TempError,
                     format!(
-                        "temp.{} ilk argumani temp bir degisken adi olmalidir",
+                        "temp.{} first argument must be a temp variable name",
                         name
                     ),
                     args[0].line,
@@ -1445,11 +1446,11 @@ impl<'a> Parser<'a> {
                     quota_args.push(arg.clone());
                     continue;
                 }
-                let which = if idx == 0 { "okuma" } else { "yazma" };
+                let which = if idx == 0 { "read" } else { "write" };
                 return Err(LullError::at(
                     ErrorKind::TempError,
                     format!(
-                        "temp.{} {} kotasi '_' veya tam sayi literal olmalidir (negatif olabilir)",
+                        "temp.{} {} quota must be '_' or an integer literal (may be negative)",
                         name, which
                     ),
                     arg.line,
@@ -1476,7 +1477,7 @@ impl<'a> Parser<'a> {
     fn parse_class_expr(&mut self) -> Result<Expr, LullError> {
         let kw = self.advance(); // class
         if self.is(&TokenKind::LParen) {
-            return self.err("Kalitim (class(Parent)) v0.1'de desteklenmiyor");
+            return self.err("Inheritance (class(Parent)) is not supported in v0.1");
         }
         self.expect(&TokenKind::LBrace, "'{'")?;
         let members = self.parse_class_body()?;
@@ -1494,12 +1495,12 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.is(&TokenKind::Eof) {
-                return self.err("class blogu kapatilmadi: '}' bekleniyordu");
+                return self.err("Unterminated class block: expected '}'");
             }
 
             if self.is(&TokenKind::Temp) {
                 return self.err(
-                    "class govdesinde alan duzeyinde temp(...) v0.1'de desteklenmiyor (S-2)",
+                    "field-level temp(...) inside a class body is not supported in v0.1 (S-2)",
                 );
             }
             if matches!(self.peek_kind(), TokenKind::Local | TokenKind::Global) {
@@ -1511,7 +1512,7 @@ impl<'a> Parser<'a> {
                 return self.err_at(
                     &kw,
                     format!(
-                        "class govdesinde '{}' kullanilamaz; 'public' veya 'private' kullanin",
+                        "'{}' cannot be used inside a class body; use 'public' or 'private'",
                         which
                     ),
                 );
@@ -1529,7 +1530,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     let found = self.found();
                     return self.err(format!(
-                        "class uyeleri 'public' veya 'private' ile baslamalidir, bulunan: {}",
+                        "class members must start with 'public' or 'private', found: {}",
                         found
                     ));
                 }
@@ -1543,12 +1544,12 @@ impl<'a> Parser<'a> {
                     } else {
                         Mutability::Var
                     };
-                    let (name, _name_tok) = self.expect_ident("Alan adi")?;
+                    let (name, _name_tok) = self.expect_ident("field name")?;
                     if self.is(&TokenKind::Comma) {
-                        return self.err("Tek bildirimde yalnizca bir alan adi olabilir");
+                        return self.err("A declaration can have only one field name");
                     }
                     let ty = self.parse_optional_type()?;
-                    self.expect(&TokenKind::Eq, "'=' (alan baslaticisi zorunlu)")?;
+                    self.expect(&TokenKind::Eq, "'=' (field initializer is required)")?;
                     let init = self.parse_expr()?;
                     members.push(ClassMember::Field {
                         visibility,
@@ -1560,7 +1561,7 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::Function => {
                     self.advance(); // function
-                    let (name, _name_tok) = self.expect_ident("Metot adi")?;
+                    let (name, _name_tok) = self.expect_ident("method name")?;
                     let (params, return_type) = self.parse_fn_signature_and_body_header()?;
                     let body = self.parse_fn_body()?;
                     members.push(ClassMember::Method {
@@ -1574,7 +1575,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     let found = self.found();
                     return self.err(format!(
-                        "class uyesi 'var', 'val' veya 'function' ile devam etmelidir, bulunan: {}",
+                        "a class member must continue with 'var', 'val' or 'function', found: {}",
                         found
                     ));
                 }
@@ -1585,7 +1586,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// `Number` degerini negatif olmayan tam sayi `u32`'ye cevirir.
+/// Converts a `Number` value to a non-negative integer `u32`.
 fn number_to_u32(n: f64) -> Option<u32> {
     if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
         return None;
@@ -1593,7 +1594,7 @@ fn number_to_u32(n: f64) -> Option<u32> {
     Some(n as u32)
 }
 
-/// `temp.set/add` kota argumani: `_` veya (negatif olabilen) tam sayi literali.
+/// `temp.set/add` quota argument: `_` or an integer literal (possibly negative).
 fn is_temp_integer_literal(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Ident(s) => s == "_",

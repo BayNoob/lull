@@ -1,4 +1,4 @@
-'use strict';
+﻿'use strict';
 
 const assert = require('assert');
 const core = require('../core');
@@ -11,17 +11,17 @@ function find(entries, label) {
   return entries.find((e) => e.label === label);
 }
 
-// Anahtar kelime, tip, sabit ve yerlesikler
+// Keywords, types, constants, and built-ins
 {
   const list = core.getCompletions('', '');
   for (const name of ['var', 'val', 'function', 'class', 'if', 'elseif', 'while', 'for', 'repeat', 'switch', 'try', 'catch', 'return', 'and', 'or', 'not', 'temp']) {
     const item = find(list, name);
-    assert(item, `anahtar kelime eksik: ${name}`);
-    assert.strictEqual(item.kind, 'keyword', `${name} keyword olmali`);
+    assert(item, `missing keyword: ${name}`);
+    assert.strictEqual(item.kind, 'keyword', `${name} should be a keyword`);
   }
   for (const name of ['Number', 'String', 'Boolean', 'Table', 'Function', 'Class', 'Instance', 'Thread', 'Channel', 'Any', 'Nil']) {
     const item = find(list, name);
-    assert(item, `tip eksik: ${name}`);
+    assert(item, `missing type: ${name}`);
     assert.strictEqual(item.kind, 'type');
   }
   for (const name of ['true', 'false', 'nil']) {
@@ -29,18 +29,18 @@ function find(entries, label) {
   }
   for (const name of ['print', 'input', 'pairs', 'len', 'typeof', 'toString', 'toNumber', 'error', 'import']) {
     const item = find(list, name);
-    assert(item, `yerlesik eksik: ${name}`);
+    assert(item, `missing built-in: ${name}`);
     assert.strictEqual(item.kind, 'builtin');
-    assert(item.detail && item.detail.includes(name), `${name} detayda imza olmali`);
+    assert(item.detail && item.detail.includes(name), `${name} detail should include a signature`);
   }
 }
 
-// time. / task. / temp. uye onerileri
+// time. / task. / temp. member suggestions
 {
   const time = labels(core.getCompletions('time.', ''));
   assert.deepStrictEqual(time, ['sleep', 'wait', 'clock', 'os', 'date']);
   const timePartial = labels(core.getCompletions('time.cl', ''));
-  assert(timePartial.includes('clock'), 'kismi uye onerisi gelmeli');
+  assert(timePartial.includes('clock'), 'partial member suggestions should be returned');
 
   const task = labels(core.getCompletions('task.', ''));
   assert.deepStrictEqual(task, ['spawn', 'thread', 'channel']);
@@ -49,67 +49,67 @@ function find(entries, label) {
   assert.deepStrictEqual(temp, ['left', 'set', 'add', 'lock']);
 }
 
-// Genel nokta sonrasi metotlar
+// Common methods after a dot
 {
-  const methods = labels(core.getCompletions('veri.', ''));
+  const methods = labels(core.getCompletions('table.', ''));
   for (const name of ['len', 'upper', 'lower', 'trim', 'contains', 'push', 'pop', 'hasKey', 'remove', 'toString', 'floor', 'ceil', 'abs', 'start', 'join', 'cancel', 'status', 'send', 'recv', 'tryRecv']) {
-    assert(methods.includes(name), `metot eksik: ${name}`);
+    assert(methods.includes(name), `missing method: ${name}`);
   }
-  assert(!methods.includes('print'), 'yerlesik print metot listesine karismamali');
+  assert(!methods.includes('print'), 'built-in print must not appear in the method list');
 }
 
-// Belge icindeki semboller (degisken, fonksiyon, parametre, for-in, for-c, catch)
+// Symbols declared in the document (variables, functions, parameters, for-in, for-c, catch)
 {
   const doc = [
-    'var sayac: Number = 0',
-    'val sabit = 1',
-    'public function topla(a: Number, b: Number = 2): Number { return a + b }',
+    'var count: Number = 0',
+    'val constant = 1',
+    'public function add(a: Number, b: Number = 2): Number { return a + b }',
     'for i = 0, i < 3, i++ { }',
     'for k, v in pairs([1, 2]) { }',
-    'try { error("x") } catch hata { }',
+    'try { error("x") } catch err { }',
   ].join('\n');
-  const list = core.getCompletions('to', doc);
-  assert.strictEqual(find(list, 'sayac').kind, 'variable');
-  assert.strictEqual(find(list, 'sabit').kind, 'variable');
-  const fn = find(list, 'topla');
-  assert(fn, 'fonksiyon sembolu eksik');
+  const list = core.getCompletions('ad', doc);
+  assert.strictEqual(find(list, 'count').kind, 'variable');
+  assert.strictEqual(find(list, 'constant').kind, 'variable');
+  const fn = find(list, 'add');
+  assert(fn, 'missing function symbol');
   assert.strictEqual(fn.kind, 'function');
-  assert(fn.detail.includes('topla(a: Number, b: Number = 2)'), `imza detayi: ${fn.detail}`);
-  for (const name of ['a', 'b', 'i', 'k', 'v', 'hata']) {
-    assert(find(list, name), `yerel sembol eksik: ${name}`);
+  assert(fn.detail.includes('add(a: Number, b: Number = 2)'), `signature detail: ${fn.detail}`);
+  for (const name of ['a', 'b', 'i', 'k', 'v', 'err']) {
+    assert(find(list, name), `missing local symbol: ${name}`);
   }
-  // Ayni isim birden fazla kez onerilmemeli.
-  const count = list.filter((e) => e.label === 'sayac').length;
+  // The same name must not be suggested more than once.
+  const count = list.filter((e) => e.label === 'count').length;
   assert.strictEqual(count, 1);
 }
 
-// self. sinif uyeleri
+// self. class members
 {
   const doc = [
-    'val Oyuncu = class {',
-    '    public var ad: String = "x"',
-    '    private var can: Number = 100',
-    '    public function init(ad: String) { self.ad = ad }',
-    '    public function hasarAl(m: Number) { self.can = self.can - m }',
+    'val Player = class {',
+    '    public var name: String = "x"',
+    '    private var health: Number = 100',
+    '    public function init(name: String) { self.name = name }',
+    '    public function takeDamage(m: Number) { self.health = self.health - m }',
     '}',
   ].join('\n');
   const selfMembers = labels(core.getCompletions('self.', doc));
-  for (const name of ['ad', 'can', 'init', 'hasarAl']) {
-    assert(selfMembers.includes(name), `self uyesi eksik: ${name}`);
+  for (const name of ['name', 'health', 'init', 'takeDamage']) {
+    assert(selfMembers.includes(name), `missing self member: ${name}`);
   }
-  assert(!selfMembers.includes('push'), 'self baglaminda tablo metotlari gelmemeli');
-  // Sinif yoksa genel metotlara duser.
+  assert(!selfMembers.includes('push'), 'table methods must not appear in a self context');
+  // Without a class in the document, fall back to common methods.
   assert(labels(core.getCompletions('self.', '')).includes('len'));
 }
 
-// catch degiskeni uzerinde kind/message
+// kind/message on a catch variable
 {
   const doc = 'try { error("x") } catch err { print(err.kind) }';
   const members = labels(core.getCompletions('err.', doc));
   assert.deepStrictEqual(members, ['kind', 'message']);
 }
 
-// Hover bilgisi
+// Hover info
 {
   const clock = core.getHover('clock', 'time.', '');
   assert(clock && clock.detail === 'time.clock() -> Number');
@@ -117,9 +117,9 @@ function find(entries, label) {
   assert(print && print.detail.includes('print('));
   const kw = core.getHover('while', '', '');
   assert(kw && kw.kind === 'keyword');
-  assert.strictEqual(core.getHover('yokboyle', '', ''), undefined);
-  const sym = core.getHover('topla', '', 'function topla(x) { return x }');
+  assert.strictEqual(core.getHover('nosuchname', '', ''), undefined);
+  const sym = core.getHover('add', '', 'function add(x) { return x }');
   assert(sym && sym.kind === 'function');
 }
 
-console.log('core.test.js: tum tamamlama testleri gecti');
+console.log('core.test.js: all completion tests passed');

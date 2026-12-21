@@ -1,46 +1,46 @@
 # lull (`.lull`)
 
-`lull`, Rust ile yazılmış **bytecode derleyicisi + yığın tabanlı VM** ve gömülebilir çekirdek motordan oluşan küçük bir programlama dilidir. Tek doğruluk kaynağı [`SPEC.md`](SPEC.md) dosyasıdır; bu README kullanım kılavuzudur.
+`lull` is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide.
 
-- Harici crate bağımlılığı yoktur (yalnızca `std`).
-- `crates/lull-core` dış dünyaya doğrudan erişmez: tüm I/O `Host` trait'i üzerinden geçer.
-- `task.spawn` / `task.thread` izole VM + `Channel` ile çalışır.
-- `temp` değişkenler erişim kotası (okuma/yazma) ile denetlenir.
+- No external crate dependencies (only `std`).
+- `crates/lull-core` never touches the outside world directly: all I/O goes through the `Host` trait.
+- `task.spawn` / `task.thread` run on an isolated VM + `Channel`.
+- `temp` variables are governed by an access quota (reads/writes).
 
-## Gereksinimler ve derleme
+## Requirements and build
 
-Rust toolchain (`cargo` + `rustc`) yeterlidir.
+A Rust toolchain (`cargo` + `rustc`) is all you need.
 
 ```powershell
 cargo build
 cargo test --workspace
 ```
 
-Release derlemesi:
+Release build:
 
 ```powershell
 cargo build --release
 ```
 
-## CLI kullanımı
+## CLI usage
 
 ```text
-lull <komut> <dosya.lull>
-Komutlar: check, run, repl, disasm
+lull <command> <file.lull>
+Commands: check, run, repl, disasm
 ```
 
-| Komut | Açıklama |
+| Command | Description |
 | --- | --- |
-| `lull run <dosya.lull>` | Programı `StdHost` (stdout/stdin, dosya modülleri, saat, uyku) ile çalıştırır. |
-| `lull check <dosya.lull>` | Lex + parse + `temp` ön denetimi yapar; başarıda `OK <dosya>` yazar. |
-| `lull disasm <dosya.lull>` | Derlenmiş bytecode'u okunabilir biçimde yazar. |
-| `lull repl` | Kalıcı global ortamla etkileşimli oturum açar. |
+| `lull run <file.lull>` | Runs a program with `StdHost` (stdout/stdin, file modules, clock, sleep). |
+| `lull check <file.lull>` | Performs lex + parse + `temp` pre-checks; prints `OK <file>` on success. |
+| `lull disasm <file.lull>` | Prints the compiled bytecode in readable form. |
+| `lull repl` | Opens an interactive session with a persistent global environment. |
 
-Kısayol: tek argüman `.lull` ile bitiyorsa `run` varsayılır (`lull dosya.lull` ≡ `lull run dosya.lull`).
+Shorthand: if the single argument ends with `.lull`, `run` is assumed (`lull file.lull` ≡ `lull run file.lull`).
 
-Çıkış kodları: `0` başarı, `1` dosya/derleme/çalışma zamanı hatası, `2` kullanım hatası.
+Exit codes: `0` success, `1` file/compile/runtime error, `2` usage error.
 
-Örnekler:
+Examples:
 
 ```powershell
 cargo run -p lull-cli -- run examples/main.lull
@@ -51,119 +51,119 @@ cargo run -p lull-cli -- repl
 
 ### REPL
 
-- Üst düzey `var` / `function` bildirimleri oturum boyunca global olarak kalıcıdır.
-- Son üst düzey ifade deyiminin değeri yazdırılır; `nil` sonuçlar yazdırılmaz.
-- `{ ( [ ` veya `#[[ ... ]]` tamamlanana kadar `... ` devam istemiyle çok satırlı girdi toplanır.
-- Hatalar `stderr`'e yazılır, oturum devam eder; `exit` / `quit` veya EOF oturumu kapatır.
-- Standart girdi TTY değilse istemler (`lull> `, `... `) basılmaz.
+- Top-level `var` / `function` declarations persist globally for the whole session.
+- The value of the last top-level expression statement is printed; `nil` results are not printed.
+- Input is collected across lines with the `... ` continuation prompt until `{ ( [ ` or `#[[ ... ]]` is complete.
+- Errors are written to `stderr` and the session continues; `exit` / `quit` or EOF closes the session.
+- When standard input is not a TTY, the prompts (`lull> `, `... `) are not printed.
 
-## VS Code eklentisi
+## VS Code extension
 
-[`editors/vscode-lull`](editors/vscode-lull) klasöründe `.lull` dosyaları için VS Code eklentisi vardır:
+The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code extension for `.lull` files:
 
-- Sözdizimi renklendirme (yorumlar, stringler, sayılar, anahtar kelimeler, tipler, `temp.*`, `time.*`/`task.*`, fonksiyonlar, operatörler)
-- Otomatik tamamlama: anahtar kelimeler, tipler, yerleşik fonksiyonlar ve imzaları, `time.`/`task.`/`temp.`/`self.` üyeleri, `.` sonrası metotlar, belgedeki değişken/fonksiyon/parametreler
-- Hover ile imza ve açıklama; `#` ve `#[[ ... ]]` yorumları, parantez eşleştirme, otomatik kapatma, girintileme
-- Snippet'ler: `fn`, `class`, `if`, `elseif`, `while`, `for`, `forin`, `loopdelay`, `repeat`, `switch`, `try`, `tempvar`
-- "lull Dark" renk teması (`Color Theme` listesinden seçilir)
+- Syntax highlighting (comments, strings, numbers, keywords, types, `temp.*`, `time.*`/`task.*`, functions, operators)
+- Autocomplete: keywords, types, built-in functions and their signatures, `time.`/`task.`/`temp.`/`self.` members, methods after `.`, and variables/functions/parameters in the document
+- Hover signatures and descriptions; `#` and `#[[ ... ]]` comments, bracket matching, auto-closing, indentation
+- Snippets: `fn`, `class`, `if`, `elseif`, `while`, `for`, `forin`, `loopdelay`, `repeat`, `switch`, `try`, `tempvar`
+- The "lull Dark" color theme (selectable from the `Color Theme` list)
 
-Kurulum için `editors/vscode-lull/README.md` dosyasına bakın; kısa yol:
+See `editors/vscode-lull/README.md` for installation details; quick path:
 
 ```powershell
 code --install-extension editors/vscode-lull/lull-0.2.0.vsix
 ```
 
-Ardından VS Code'da `Developer: Reload Window` çalıştırın ve bir `.lull` dosyası açın.
+Then run `Developer: Reload Window` in VS Code and open a `.lull` file.
 
-## Dile hızlı bakış
+## Language at a glance
 
-Tam sözdizimi ve semantik için [`SPEC.md`](SPEC.md) ve uçtan uca örnek [`examples/main.lull`](examples/main.lull) dosyasına bakın.
+For the full syntax and semantics, see [`SPEC.md`](SPEC.md) and the end-to-end example [`examples/main.lull`](examples/main.lull).
 
 ```lull
 #[[
-  çok satırlı yorum
+  multi-line comment
 ]]
-var ad: String = "lull"
-val surum: Number = 1
+var name: String = "lull"
+val version: Number = 1
 
-public function kare(n: Number): Number {
+public function square(n: Number): Number {
     return n * n
 }
 
-print(ad + " " + toString(surum) + " -> " + toString(kare(9)))
+print(name + " " + toString(version) + " -> " + toString(square(9)))
 ```
 
-Temel noktalar:
+Key points:
 
-- **Değişkenler:** `var` değiştirilebilir, `val` sabittir; `public`/`global` üst düzeyde global ve dışa aktarılabilir yapar. Tip etiketi isteğe bağlıdır (`Number`, `String`, `Boolean`, `Table`, `Function`, `Class`, `Instance`, `Thread`, `Channel`, `Any`, `Nil`).
-- **Fonksiyonlar / closure'lar:** `function ad(...) { ... }`, `function(...) { ... }` ve 0 parametreli `{ ... }` ifadeleri; yakalanan yereller hücre olarak paylaşılır.
-- **Sınıflar:** `class { public var alan = ...; public function init(...) { ... } }`; `self`, `public`/`private` erişim denetimi.
-- **Tablolar:** `[1, 2, ad = "x", ("anahtar") = 3]`; erişim `tablo.ad`, `tablo.(0)`, `tablo.("0")`, atama `tablo.ad = ...`. `0` (Number) ile `"0"` (String) anahtarları ayrıdır.
-- **Döngüler:** `while`, `loop(ms)`, `repeat { ... } until kosul`, `for i = 0, i < n, i++ { ... }`, `for k, v in pairs(tablo) { ... }` (`pairs` yalnızca bu özel formda kullanılır).
-- **`switch`:** değer veya koşul modu; koşul modunda birden fazla uyan `case` çalışır, `break` yalnızca en içteki `switch`'i keser.
-- **Hata yönetimi:** `try { ... } catch hata { ... }`; `hata` tablosunda `kind` ve `message` alanları vardır.
-- **`temp` kotaları:** `temp(okuma, yazma) var x = ...`; `_` sınırsız demektir. `temp.left(x)`, `temp.set(x, r, w)`, `temp.add(x, dr, dw)`, `temp.lock(x)` yardımcıları kullanılır. Kota tükenince `TempExpiredError`, geçersiz kullanımda `TempError` oluşur.
-- **Modüller:** `import("dosya.lull")` (uzantı otomatik eklenir); `public`/`global` üyeler tablo olarak döner, modül bir kez çalışır.
-- **Eşzamanlılık:** `task.channel()`, `task.spawn(...)`, `task.thread(...)`; thread'ler `start()`, `join()`, `cancel()`, `status()` ile yönetilir.
-- **Yerleşikler:** `print`, `input`, `toString`, `toNumber`, `typeof`, `error`, `time.clock/unix/date/wait/sleep` ve metotlar (`len`, `upper`, `lower`, `trim`, `contains`, `push`, `pop`, `hasKey`, `remove`, `floor`, `ceil`, `abs` vb.).
+- **Variables:** `var` is mutable, `val` is constant; `public`/`global` makes something global and exportable at top level. Type annotations are optional (`Number`, `String`, `Boolean`, `Table`, `Function`, `Class`, `Instance`, `Thread`, `Channel`, `Any`, `Nil`).
+- **Functions / closures:** `function name(...) { ... }`, `function(...) { ... }` and 0-parameter `{ ... }` expressions; captured locals are shared as cells.
+- **Classes:** `class { public var field = ...; public function init(...) { ... } }`; `self`, `public`/`private` access control.
+- **Tables:** `[1, 2, name = "x", ("key") = 3]`; access via `table.name`, `table.(0)`, `table.("0")`, assignment via `table.name = ...`. The `0` (Number) and `"0"` (String) keys are distinct.
+- **Loops:** `while`, `loop(us)`, `repeat { ... } until condition`, `for i = 0, i < n, i++ { ... }`, `for k, v in pairs(table) { ... }` (`pairs` is only used in this special form).
+- **`switch`:** value or condition mode; in condition mode every matching `case` runs, and `break` only exits the innermost `switch`.
+- **Error handling:** `try { ... } catch err { ... }`; the `err` table has `kind` and `message` fields.
+- **`temp` quotas:** `temp(reads, writes) var x = ...`; `_` means unlimited. Helper forms: `temp.left(x)`, `temp.set(x, r, w)`, `temp.add(x, dr, dw)`, `temp.lock(x)`. Running out of quota raises `TempExpiredError`; invalid usage raises `TempError`.
+- **Modules:** `import("file.lull")` (the extension is added automatically); `public`/`global` members are returned as a table, and a module runs once.
+- **Concurrency:** `task.channel()`, `task.spawn(...)`, `task.thread(...)`; threads are managed with `start()`, `join()`, `cancel()`, `status()`.
+- **Built-ins:** `print`, `input`, `toString`, `toNumber`, `typeof`, `error`, `time.clock/os/date/wait/sleep` and methods (`len`, `upper`, `lower`, `trim`, `contains`, `push`, `pop`, `hasKey`, `remove`, `floor`, `ceil`, `abs`, etc.).
 
-## Rust'a gömme
+## Embedding in Rust
 
-`crates/lull-core` doğrudan bir kütüphane olarak kullanılabilir. Çalışan örnek: [`examples/embed_rust/src/main.rs`](examples/embed_rust/src/main.rs).
+`crates/lull-core` can be used directly as a library. Working example: [`examples/embed_rust/src/main.rs`](examples/embed_rust/src/main.rs).
 
 ```powershell
 cargo run -p lull-embed-example
 ```
 
-Örnekte gösterilenler:
+What the example demonstrates:
 
-- Özel `Host` implementasyonu (sanal I/O, modül erişimi, saat),
-- `Engine::register_fn` ile tipli Rust fonksiyonu kaydı,
-- `Engine::register_native` ile ham native fonksiyon kaydı,
-- `Engine::with_max_steps` ile adım limiti (sandbox),
-- `Engine::run(source, source_name)` ve `Engine::repl_session()`.
+- A custom `Host` implementation (virtual I/O, module access, clock),
+- Registering a typed Rust function with `Engine::register_fn`,
+- Registering a raw native function with `Engine::register_native`,
+- Setting a step limit (sandbox) with `Engine::with_max_steps`,
+- `Engine::run(source, source_name)` and `Engine::repl_session()`.
 
-Beklenen çıktı:
-
-```text
-[lull] hesap=86
-embed tamam: sonuc=86
-sandbox: adim limiti calisti (RuntimeError)
-```
-
-## Proje yapısı
+Expected output:
 
 ```text
-crates/lull-core/       Lexer, parser, AST, bytecode derleyici, VM, stdlib, Host, task
-crates/lull-cli/        lull komut satırı (run, check, disasm, repl) ve StdHost
-examples/main.lull      Uçtan uca dil örneği (math_util.lull ile)
-examples/math_util.lull Örnek modül
-examples/bench.lull     Mikro-benchmark betiği
-examples/embed_rust/    Rust'a gömme örneği
-editors/vscode-lull/    VS Code eklentisi (renklendirme, snippet, tema)
-skills/                 Ajan iş akışı ve kalite standartları
-SPEC.md                 Dil spesifikasyonu (tek doğruluk kaynağı)
+[lull] calc=86
+embed ok: result=86
+sandbox: step limit triggered (RuntimeError)
 ```
 
-## Test ve kalite kapısı
+## Project structure
+
+```text
+crates/lull-core/       Lexer, parser, AST, bytecode compiler, VM, stdlib, Host, task
+crates/lull-cli/        lull command line (run, check, disasm, repl) and StdHost
+examples/main.lull      End-to-end language example (with math_util.lull)
+examples/math_util.lull Example module
+examples/bench.lull     Micro-benchmark script
+examples/embed_rust/    Rust embedding example
+editors/vscode-lull/    VS Code extension (highlighting, snippets, theme)
+skills/                 Agent workflow and quality standards
+SPEC.md                 Language specification (single source of truth)
+```
+
+## Tests and quality gate
 
 ```powershell
 cargo check --workspace --all-targets
 cargo test --workspace
 ```
 
-- Birim, parser, VM, class/control/fn/module/task, REPL, CLI ve `examples/main.lull` uçtan uca çıktı testleri dahildir.
-- `lull-core/src` içinde doğrudan `println!`/`std::fs`/`std::io::stdin` kullanılmaz.
-- Test matrisi için [`skills/lull-tests/SKILL.md`](skills/lull-tests/SKILL.md) dosyasına bakın.
+- Includes unit, parser, VM, class/control/fn/module/task, REPL, CLI and `examples/main.lull` end-to-end output tests.
+- `lull-core/src` never uses `println!`/`std::fs`/`std::io::stdin` directly.
+- See [`skills/lull-tests/SKILL.md`](skills/lull-tests/SKILL.md) for the test matrix.
 
-## Mikro-benchmark
+## Micro-benchmark
 
 ```powershell
 cargo run --release -p lull-cli -- run examples/bench.lull
 ```
 
-`examples/bench.lull`, 100.000 iterasyonluk normal `var` ve `temp` döngülerini karşılaştırır. Örnek release ölçümü (donanıma göre değişir): normal döngü ~0.02 sn, `temp` döngüsü ~0.04 sn; normal değişken yolunda `temp` veya kilit maliyeti yoktur.
+`examples/bench.lull` compares a 100,000-iteration normal `var` loop with a `temp` loop. Sample release measurements (vary by hardware): normal loop ~0.02 s, `temp` loop ~0.04 s; the normal variable path pays no `temp` or lock cost.
 
-## Kapsam
+## Scope
 
-v0.1 kapsamı tamamlanmıştır (Faz 0–4). v0.2+ yol haritası (`SPEC.md` §15): JIT/native derleme, tipli hızlı opcode geçişi, dinamik eklenti yükleyici, string interpolation, sınıf kalıtımı, LSP/VS Code eklentisi ve `fs`/`json`/`http` stdlib.
+The v0.1 scope is complete (Phases 0–4). The v0.2+ roadmap (`SPEC.md` §15): JIT/native compilation, typed fast opcode dispatch, a dynamic plugin loader, string interpolation, class inheritance, LSP/VS Code extension, and `fs`/`json`/`http` stdlib.

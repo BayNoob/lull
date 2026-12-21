@@ -1,5 +1,5 @@
-//! Motor giriş noktaları: lex + parse + `temp_check` (Faz 1) ve
-//! derleme / disassembly / `Engine` çalıştırma API'si (Faz 2).
+//! Engine entry points: lex + parse + `temp_check` (Phase 1) and
+//! compile / disassembly / `Engine` execution API (Phase 2).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,34 +15,34 @@ use crate::parser::parse;
 use crate::value::{GlobalEnv, NativeCtx, NativeFunction, Value};
 use crate::vm::Vm;
 
-/// Kaynak metni lex + parse ederek AST döndürür.
+/// Lexes + parses source text and returns the AST.
 pub fn parse_program(source: &str, source_name: &str) -> Result<Program, LullError> {
     let tokens = lex(source, source_name)?;
     parse(source_name, &tokens)
 }
 
-/// `lull check`: lex + parse + `temp_check`. Başarıda `Ok(())`.
+/// `lull check`: lex + parse + `temp_check`. Returns `Ok(())` on success.
 ///
-/// Not: `check`, Faz 3'te eklenecek `function`/`class`/`import` gibi
-/// yapıları da kabul etmeye devam eder; bytecode derlemesi ayrıdır.
+/// Note: `check` also accepts constructs such as `function`/`class`/`import`
+/// added in Phase 3; bytecode compilation is separate.
 pub fn check(source: &str, source_name: &str) -> Result<(), LullError> {
     let program = parse_program(source, source_name)?;
     temp_check(&program)
 }
 
-/// Kaynağı lex + parse + bytecode derlemesinden geçirir (host gerekmez).
+/// Runs lex + parse + bytecode compilation on the source (no host required).
 pub fn compile(source: &str, source_name: &str) -> Result<Arc<FunctionProto>, LullError> {
     let program = parse_program(source, source_name)?;
     crate::compiler::compile(&program, source_name)
 }
 
-/// Kaynağı derleyip disassembly metnini döndürür (host gerekmez).
+/// Compiles the source and returns the disassembly text (no host required).
 pub fn disasm(source: &str, source_name: &str) -> Result<String, LullError> {
     let proto = compile(source, source_name)?;
     Ok(crate::disasm::disasm_proto(&proto))
 }
 
-/// Gömülebilir motor: `Host` + opsiyonel adım limiti + kayıtlı native'ler.
+/// Embeddable engine: `Host` + optional step limit + registered natives.
 #[derive(Clone)]
 pub struct Engine {
     host: Arc<dyn Host>,
@@ -59,14 +59,14 @@ impl Engine {
         }
     }
 
-    /// Adım limiti (sandbox fuel). Aşımı `RuntimeError` üretir.
+    /// Step limit (sandbox fuel). Exceeding it raises `RuntimeError`.
     pub fn with_max_steps(mut self, n: u64) -> Self {
         self.max_steps = Some(n);
         self
     }
 
-    /// Ham native fonksiyon kaydeder (`&mut NativeCtx, &[Value]`).
-    /// Kayıtlı native'ler yerleşik (builtin) fonksiyonları gölgeler.
+    /// Registers a raw native function (`&mut NativeCtx, &[Value]`).
+    /// Registered natives shadow built-in functions.
     pub fn register_native(
         &mut self,
         name: impl Into<Arc<str>>,
@@ -78,8 +78,8 @@ impl Engine {
         self
     }
 
-    /// Tipli Rust fonksiyonu kaydeder (0..=4 parametre).
-    /// Parametre/argüman sayısı uyuşmazlığı `TypeError` üretir.
+    /// Registers a typed Rust function (0..=4 parameters).
+    /// A parameter/argument count mismatch raises `TypeError`.
     pub fn register_fn<Marker, F>(&mut self, name: &str, func: F) -> &mut Self
     where
         F: RegisterFn<Marker>,
@@ -96,7 +96,7 @@ impl Engine {
         check(source, source_name)
     }
 
-    /// Taze bir VM ile programı çalıştırır; `return` değerini (yoksa `nil`) döndürür.
+    /// Runs the program on a fresh VM; returns the `return` value (or `nil`).
     pub fn run(&mut self, source: &str, source_name: &str) -> Result<Value, LullError> {
         let proto = compile(source, source_name)?;
         let mut vm = Vm::with_natives(self.host.clone(), self.max_steps, &self.natives);
@@ -107,7 +107,7 @@ impl Engine {
         disasm(source, source_name)
     }
 
-    /// Kalıcı global ortam ve modül cache'i paylaşan REPL oturumu başlatır.
+    /// Starts a REPL session that shares a persistent global environment and module cache.
     pub fn repl_session(&self) -> ReplSession {
         ReplSession {
             vm: Vm::with_natives(self.host.clone(), self.max_steps, &self.natives),
@@ -117,9 +117,9 @@ impl Engine {
     }
 }
 
-/// REPL için kalıcı VM oturumu. Her `eval` aynı global ortamı, global sembol
-/// meta verisini ve modül cache'ini kullanır; son üst düzey ifade deyiminin
-/// değerini döndürür.
+/// Persistent VM session for the REPL. Each `eval` uses the same global environment,
+/// global symbol metadata, and module cache; it returns the value of the last
+/// top-level expression statement.
 pub struct ReplSession {
     vm: Vm,
     env: Rc<RefCell<GlobalEnv>>,
@@ -135,22 +135,22 @@ impl ReplSession {
         self.vm.run_proto_in_env(proto, self.env.clone())
     }
 
-    /// Son eval sonrasında VM yığınında kalan değer sayısı (test amaçlı).
+    /// Number of values left on the VM stack after the last eval (for testing).
     pub fn stack_len(&self) -> usize {
         self.vm.stack_len()
     }
 }
 
 // ----------------------------------------------------------------------
-// Tipli native köprüsü (register_fn)
+// Typed native bridge (register_fn)
 // ----------------------------------------------------------------------
 
-/// `lull` değerinden Rust değerine dönüşüm.
+/// Conversion from a `lull` value to a Rust value.
 pub trait FromValue: Sized {
     fn from_value(value: &Value) -> Result<Self, LullError>;
 }
 
-/// Rust değerinden `lull` değerine dönüşüm.
+/// Conversion from a Rust value to a `lull` value.
 pub trait IntoValue {
     fn into_value(self) -> Value;
 }
@@ -174,7 +174,7 @@ impl FromValue for i64 {
     fn from_value(value: &Value) -> Result<Self, LullError> {
         match value {
             Value::Number(n) if n.is_finite() && n.fract() == 0.0 => Ok(*n as i64),
-            other => Err(crate::value::type_error("tam sayi Number", other)),
+            other => Err(crate::value::type_error("integer Number", other)),
         }
     }
 }
@@ -239,7 +239,7 @@ impl IntoValue for () {
     }
 }
 
-/// `register_fn` için arite işaretleyici trait (0..=4 parametre).
+/// Arity marker trait for `register_fn` (0..=4 parameters).
 pub trait RegisterFn<Marker> {
     fn register_fn_impl(self, engine: &mut Engine, name: &str);
 }
@@ -251,8 +251,11 @@ fn check_registered_arity(name: &str, expected: usize, got: usize) -> Result<(),
         Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "{} tam olarak {} arguman bekler, verilen: {}",
-                name, expected, got
+                "{} expects exactly {} argument{}, got: {}",
+                name,
+                expected,
+                if expected == 1 { "" } else { "s" },
+                got
             ),
         ))
     }
@@ -348,15 +351,15 @@ where
     }
 }
 
-/// `temp` hedef doğrulaması: `temp.left/set/add/lock` hedefleri, kapsamda
-/// bildirilmiş bir `temp(...)` değişkeni olmalıdır; aksi halde `TempError`.
+/// `temp` target validation: `temp.left/set/add/lock` targets must be a
+/// `temp(...)` variable declared in scope; otherwise `TempError`.
 ///
-/// Kapsam kuralları:
-/// - Dosya, blok, fonksiyon gövdesi, sınıf metodu, `for`, `switch case` ve
-///   `try/catch` kendi kapsamını açar.
-/// - `repeat { ... } until cond` gövdesi ile `until` koşulu aynı kapsamı paylaşır.
-/// - Aynı isimde daha iç kapsamda yapılan `var`/`val`/parametre bildirimi dıştaki
-///   `temp` bildirimini gölgeler (o kapsamda `temp.*` hedefi artık geçersizdir).
+/// Scope rules:
+/// - File, block, function body, class method, `for`, `switch case`, and
+///   `try/catch` each open their own scope.
+/// - The `repeat { ... } until cond` body and the `until` condition share the same scope.
+/// - A `var`/`val`/parameter declaration with the same name in a narrower scope
+///   shadows the outer `temp` declaration (the `temp.*` target is no longer valid in that scope).
 pub fn temp_check(program: &Program) -> Result<(), LullError> {
     let mut checker = TempChecker { scopes: Vec::new() };
     checker.scopes.push(HashMap::new());
@@ -368,7 +371,7 @@ pub fn temp_check(program: &Program) -> Result<(), LullError> {
 }
 
 struct TempChecker {
-    /// İçten dışa kapsam yığını: ad -> `temp` bildirimi mi?
+    /// Scope stack from innermost to outermost: name -> is it a `temp` declaration?
     scopes: Vec<HashMap<String, bool>>,
 }
 
@@ -387,7 +390,7 @@ impl TempChecker {
         }
     }
 
-    /// Ad kapsamda görünüyor mu ve `temp` mi? `None` => hiç bildirilmemiş.
+    /// Is the name visible in scope and a `temp`? `None` => never declared.
     fn lookup(&self, name: &str) -> Option<bool> {
         for scope in self.scopes.iter().rev() {
             if let Some(is_temp) = scope.get(name) {
@@ -406,7 +409,7 @@ impl TempChecker {
         Ok(())
     }
 
-    /// Geçerli kapsamda (yeni kapsam açmadan) blok ifadelerini işler.
+    /// Processes block statements in the current scope (without opening a new scope).
     fn check_stmts_in_current(&mut self, block: &Block) -> Result<(), LullError> {
         for stmt in block {
             self.check_stmt(stmt)?;
@@ -481,7 +484,7 @@ impl TempChecker {
                 self.check_block_scoped(body)?;
             }
             StmtKind::Repeat { body, until } => {
-                // `until` gövdedeki yerel değişkenleri görür: aynı kapsam.
+                // `until` sees the local variables in the body: same scope.
                 self.push_scope();
                 let res = (|| {
                     self.check_stmts_in_current(body)?;
@@ -638,7 +641,7 @@ impl TempChecker {
                     _ => {
                         return Err(LullError::at(
                             ErrorKind::TempError,
-                            format!("temp.{} hedefi bir degisken adi olmalidir", helper),
+                            format!("temp.{} target must be a variable name", helper),
                             target.line,
                             target.col,
                         ));
@@ -650,7 +653,7 @@ impl TempChecker {
                         return Err(LullError::at(
                             ErrorKind::TempError,
                             format!(
-                                "temp.{} hedefi '{}' bir temp degisken degil",
+                                "temp.{} target '{}' is not a temp variable",
                                 helper, name
                             ),
                             target.line,
@@ -661,7 +664,7 @@ impl TempChecker {
                         return Err(LullError::at(
                             ErrorKind::TempError,
                             format!(
-                                "temp.{} hedefi '{}' kapsamda bildirilmemis bir temp degisken",
+                                "temp.{} target '{}' is not a temp variable declared in scope",
                                 helper, name
                             ),
                             target.line,

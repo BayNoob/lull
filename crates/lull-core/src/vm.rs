@@ -1,8 +1,8 @@
-//! `lull` yığın tabanlı bytecode sanal makinesi (Faz 3).
+//! `lull` stack-based bytecode virtual machine (Phase 3).
 //!
-//! Global kilit yoktur; tüm durum tek thread'e aittir (`Rc<RefCell<...>>`).
-//! Dış I/O yalnızca `Host` üzerinden yapılır. `task` thread'leri için
-//! `new_thread` ile izole bir VM oluşturulur.
+//! There is no global lock; all state belongs to a single thread (`Rc<RefCell<...>>`).
+//! External I/O goes only through `Host`. For `task` threads, an isolated VM
+//! is created with `new_thread`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,28 +19,28 @@ use crate::table::Table;
 use crate::task::{self, ThreadResources};
 use crate::value::*;
 
-/// Kalan `temp` hakları (`None` = sınırsız).
+/// Remaining `temp` quotas (`None` = unlimited).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TempState {
     pub read: Option<u32>,
     pub write: Option<u32>,
 }
 
-/// Çağrı çerçevesi.
+/// Call frame.
 pub struct CallFrame {
     pub proto: Arc<FunctionProto>,
     pub ip: usize,
     pub base: usize,
     pub temps: Vec<TempState>,
-    /// Çerçevenin ait olduğu global ortam (modül/closure ortamı).
+    /// Global environment the frame belongs to (module/closure environment).
     pub env: Rc<RefCell<GlobalEnv>>,
-    /// Bu çerçevede erişilebilen upvalue hücreleri.
+    /// Upvalue cells accessible in this frame.
     pub upvalues: Vec<Rc<RefCell<Value>>>,
-    /// Metot çalışırken aktif sınıf kimliği (private erişim denetimi).
+    /// Active class identity while a method runs (private access control).
     pub class_ctx: Option<u64>,
 }
 
-/// Aktif `try` yakalayıcısı.
+/// Active `try` handler.
 #[derive(Debug, Clone, Copy)]
 pub struct TryFrame {
     pub frame_idx: usize,
@@ -54,8 +54,8 @@ enum Step {
     Return(Value),
 }
 
-/// İç içe `run_until` sonucu: normal dönüş mü, yoksa dış `try` yakalayıcısına
-/// sarılma mı oldu?
+/// Nested `run_until` outcome: was it a normal return, or an unwind to an outer
+/// `try` handler?
 enum RunOutcome {
     Returned(Value),
     Unwound,
@@ -66,7 +66,7 @@ enum ModuleState {
     Loaded(Value),
 }
 
-/// Çalışma zamanı sanal makinesi.
+/// Runtime virtual machine.
 pub struct Vm {
     stack: Vec<Value>,
     frames: Vec<CallFrame>,
@@ -87,7 +87,7 @@ impl Vm {
         Self::with_builtins(host, max_steps, builtins)
     }
 
-    /// Engine'e kaydedilmiş native'lerle (builtin'leri gölgeleyerek) VM üretir.
+    /// Creates a VM with natives registered in the Engine (shadowing builtins).
     pub fn with_natives(
         host: Arc<dyn Host>,
         max_steps: Option<u64>,
@@ -120,7 +120,7 @@ impl Vm {
         }
     }
 
-    /// `task` thread'i için izole VM (paylaşılan native tablosu + iptal bayrağı).
+    /// Isolated VM for a `task` thread (shared native table + cancel flag).
     pub fn new_thread(
         host: Arc<dyn Host>,
         natives: Arc<HashMap<Arc<str>, Arc<NativeFunction>>>,
@@ -132,29 +132,29 @@ impl Vm {
         vm
     }
 
-    /// Şu anki yığın uzunluğu (stack leak testleri için).
+    /// Current stack length (for stack leak tests).
     pub fn stack_len(&self) -> usize {
         self.stack.len()
     }
 
-    /// Çalıştırılan opcode sayısı.
+    /// Number of executed opcodes.
     pub fn steps(&self) -> u64 {
         self.steps
     }
 
-    /// Thread kooperatif iptal nedeniyle mi durdu?
+    /// Did the thread stop due to cooperative cancellation?
     pub fn was_cancelled(&self) -> bool {
         self.cancelled
     }
 
-    /// Ana program prototipini taze bir global ortamda çalıştırır.
+    /// Runs the main program prototype in a fresh global environment.
     pub fn run_proto(&mut self, proto: Arc<FunctionProto>) -> Result<Value, LullError> {
         let env = Rc::new(RefCell::new(GlobalEnv::new()));
         self.run_proto_in_env(proto, env)
     }
 
-    /// Ana program prototipini verilen kalıcı global ortamda çalıştırır (REPL).
-    /// Adım bütçesi her çalıştırmada sıfırdan başlar.
+    /// Runs the main program prototype in the given persistent global environment (REPL).
+    /// The step budget starts from zero on each run.
     pub fn run_proto_in_env(
         &mut self,
         proto: Arc<FunctionProto>,
@@ -174,16 +174,16 @@ impl Vm {
         });
         match self.run_until(0)? {
             RunOutcome::Returned(v) => Ok(v),
-            RunOutcome::Unwound => Err(self.rt("beklenmeyen unwound (ic hata)")),
+            RunOutcome::Unwound => Err(self.rt("unexpected unwind (internal error)")),
         }
     }
 
-    /// Bir closure'ı verilen argümanlarla çağırır (task thread girişi).
+    /// Calls a closure with the given arguments (task thread entry).
     pub fn call_value(&mut self, callee: Value, args: Vec<Value>) -> Result<Value, LullError> {
         let Value::Closure(cl) = callee else {
             return Err(LullError::new(
                 ErrorKind::TypeError,
-                format!("cagrilabilir degil: {}", callee.type_name()),
+                format!("not callable: {}", callee.type_name()),
             ));
         };
         let target = self.frames.len();
@@ -195,7 +195,7 @@ impl Vm {
     }
 
     // ------------------------------------------------------------------
-    // Yardımcılar
+    // Helpers
     // ------------------------------------------------------------------
 
     fn rt(&self, msg: impl Into<String>) -> LullError {
@@ -207,11 +207,15 @@ impl Vm {
     }
 
     fn pop(&mut self) -> Result<Value, LullError> {
-        self.stack.pop().ok_or_else(|| self.rt("yigin bos (ic hata)"))
+        self.stack
+            .pop()
+            .ok_or_else(|| self.rt("stack is empty (internal error)"))
     }
 
     fn peek(&self) -> Result<&Value, LullError> {
-        self.stack.last().ok_or_else(|| self.rt("yigin bos (ic hata)"))
+        self.stack
+            .last()
+            .ok_or_else(|| self.rt("stack is empty (internal error)"))
     }
 
     fn cur_frame_idx(&self) -> usize {
@@ -239,7 +243,7 @@ impl Vm {
         let len = self.frames[fi].proto.chunk.code.len();
         let t = target as usize;
         if t > len {
-            return Err(self.rt("gecersiz atlama hedefi (ic hata)"));
+            return Err(self.rt("invalid jump target (internal error)"));
         }
         Ok(t)
     }
@@ -251,7 +255,7 @@ impl Vm {
             .chunk
             .string_const(idx)
             .map(|s| Arc::from(s))
-            .ok_or_else(|| self.rt("gecersiz sabit indeksi (ic hata)"))
+            .ok_or_else(|| self.rt("invalid constant index (internal error)"))
     }
 
     fn const_string(&self, idx: u32) -> Result<Rc<str>, LullError> {
@@ -267,30 +271,30 @@ impl Vm {
             .constants
             .get(idx as usize)
             .cloned()
-            .ok_or_else(|| self.rt("gecersiz sabit indeksi (ic hata)"))
+            .ok_or_else(|| self.rt("invalid constant index (internal error)"))
     }
 
-    /// `temp` opcode operandını çözümler: (konum, is_val, görünen ad).
+    /// Resolves a `temp` opcode operand: (location, is_val, display name).
     fn temp_loc(&self, tid: u32) -> Result<(TempLoc, bool, String), LullError> {
-        let f = self.frames.last().ok_or_else(|| self.rt("cerceve yok"))?;
+        let f = self.frames.last().ok_or_else(|| self.rt("no frame"))?;
         let tref = f
             .proto
             .temp_ref(tid)
-            .ok_or_else(|| self.rt("gecersiz temp referansi (ic hata)"))?;
+            .ok_or_else(|| self.rt("invalid temp reference (internal error)"))?;
         match tref {
             TempRef::FrameTemp(info_idx) => {
                 let ti = f
                     .proto
                     .temp_infos
                     .get(info_idx as usize)
-                    .ok_or_else(|| self.rt("gecersiz temp bilgisi (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid temp info (internal error)"))?;
                 Ok((TempLoc::Frame(ti.slot as usize), ti.is_val, ti.name.to_string()))
             }
             TempRef::GlobalTemp(cidx) => {
                 let name = f
                     .proto
                     .global_name(cidx)
-                    .ok_or_else(|| self.rt("gecersiz temp global adi (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid temp global name (internal error)"))?;
                 let gname: Rc<str> = Rc::from(&*name);
                 let env = f.env.clone();
                 let is_val = env
@@ -310,7 +314,7 @@ impl Vm {
                 .temps
                 .get(*slot)
                 .copied()
-                .ok_or_else(|| self.rt("gecersiz temp slotu (ic hata)")),
+                .ok_or_else(|| self.rt("invalid temp slot (internal error)")),
             TempLoc::Global(name) => {
                 let env = self.cur_env();
                 let e = env.borrow();
@@ -320,7 +324,7 @@ impl Vm {
                         read: g.read,
                         write: g.write,
                     })
-                    .ok_or_else(|| self.rt(format!("tanimsiz temp: {}", name)))
+                    .ok_or_else(|| self.rt(format!("undefined temp: {}", name)))
             }
         }
     }
@@ -333,7 +337,7 @@ impl Vm {
                     *t = st;
                     Ok(())
                 } else {
-                    Err(self.rt("gecersiz temp slotu (ic hata)"))
+                    Err(self.rt("invalid temp slot (internal error)"))
                 }
             }
             TempLoc::Global(name) => {
@@ -344,13 +348,13 @@ impl Vm {
                     g.write = st.write;
                     Ok(())
                 } else {
-                    Err(self.rt(format!("tanimsiz temp: {}", name)))
+                    Err(self.rt(format!("undefined temp: {}", name)))
                 }
             }
         }
     }
 
-    /// Hata oluştuğunda en içteki `try` yakalayıcısına atlar.
+    /// On error, jumps to the innermost `try` handler.
     fn handle_error(&mut self, err: LullError) -> Result<(), LullError> {
         let Some(h) = self.handlers.pop() else {
             return Err(err);
@@ -371,7 +375,7 @@ impl Vm {
     }
 
     // ------------------------------------------------------------------
-    // Ana döngü
+    // Main loop
     // ------------------------------------------------------------------
 
     fn run_until(&mut self, target_depth: usize) -> Result<RunOutcome, LullError> {
@@ -383,14 +387,14 @@ impl Vm {
                 if flag.load(Ordering::SeqCst) {
                     self.cancelled = true;
                     self.cleanup_after_abort();
-                    return Err(self.rt("thread iptal edildi"));
+                    return Err(self.rt("thread was cancelled"));
                 }
             }
             let fi = self.cur_frame_idx();
             let (op, ip) = {
                 let f = &self.frames[fi];
                 if f.ip >= f.proto.chunk.code.len() {
-                    let err = self.rt("beklenmeyen kod sonu (ic hata)");
+                    let err = self.rt("unexpected end of code (internal error)");
                     self.cleanup_after_abort();
                     return Err(err);
                 }
@@ -404,7 +408,7 @@ impl Vm {
                 if self.steps > max {
                     let err = LullError::at(
                         ErrorKind::RuntimeError,
-                        format!("adim limiti asildi (max_steps = {})", max),
+                        format!("step limit exceeded (max_steps = {})", max),
                         line,
                         col,
                     );
@@ -417,8 +421,8 @@ impl Vm {
                 Ok(Step::Continue) => {}
                 Ok(Step::Return(v)) => {
                     if self.frames.len() <= target_depth {
-                        // `exec_step` dönüş değerini yığına bırakmıştı; hedefe
-                        // dönüldüğü için geri alıp değeri çağırana ver.
+                        // `exec_step` left the return value on the stack; since the
+                        // target was reached, take it back and give it to the caller.
                         let _ = self.stack.pop();
                         return Ok(RunOutcome::Returned(v));
                     }
@@ -429,8 +433,8 @@ impl Vm {
                         self.cleanup_after_abort();
                         return Err(e);
                     }
-                    // Hata alt çerçevede yakalandıysa iç içe çalıştırma durur;
-                    // kontrol üst döngüde yakalama noktasından devam eder.
+                    // If the error was caught in a lower frame, the nested run stops;
+                    // control continues in the outer loop from the handler point.
                     if self.frames.len() <= target_depth {
                         return Ok(RunOutcome::Unwound);
                     }
@@ -439,8 +443,8 @@ impl Vm {
         }
     }
 
-    /// Yakalanmamış hata / adım limiti sonrası VM'i temiz durumda bırakır
-    /// (yığın sızıntısı testleri `stack_len() == 0` bekler).
+    /// Leaves the VM clean after an uncaught error / step limit
+    /// (stack leak tests expect `stack_len() == 0`).
     fn cleanup_after_abort(&mut self) {
         self.stack.clear();
         self.frames.clear();
@@ -454,7 +458,7 @@ impl Vm {
                 let v = match c {
                     Constant::Number(n) => Value::Number(n),
                     Constant::String(s) => Value::String(Rc::from(&*s)),
-                    _ => return Err(self.rt("gecersiz sabit turu (ic hata)")),
+                    _ => return Err(self.rt("invalid constant kind (internal error)")),
                 };
                 self.stack.push(v);
             }
@@ -469,15 +473,15 @@ impl Vm {
                 self.stack.push(v);
             }
             OpCode::GetLocal(slot) => {
-                // Slot yeniden kullanılabilir; hücre olup olmadığı çalışma
-                // zamanındaki değerin kendisinden anlaşılır.
+                // A slot can be reused; whether it is a cell is determined from
+                // the runtime value itself.
                 let fi = self.cur_frame_idx();
                 let idx = self.frames[fi].base + slot as usize;
                 let raw = self
                     .stack
                     .get(idx)
                     .cloned()
-                    .ok_or_else(|| self.rt("gecersiz yerel slot (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid local slot (internal error)"))?;
                 let v = match &raw {
                     Value::Cell(c) => c.borrow().clone(),
                     _ => raw,
@@ -489,7 +493,7 @@ impl Vm {
                 let fi = self.cur_frame_idx();
                 let idx = self.frames[fi].base + slot as usize;
                 if idx >= self.stack.len() {
-                    return Err(self.rt("gecersiz yerel slot (ic hata)"));
+                    return Err(self.rt("invalid local slot (internal error)"));
                 }
                 if let Value::Cell(c) = &self.stack[idx] {
                     *c.borrow_mut() = value;
@@ -507,14 +511,14 @@ impl Vm {
                 let env = self.cur_env();
                 let found = {
                     let mut e = env.borrow_mut();
-                    // Savunma: derleyicinin temp bilgisi olmasa bile global
-                    // temp kotası burada da uygulanır.
+                    // Defensive: even if the compiler has no temp info, the global
+                    // temp quota is enforced here too.
                     if let Some(t) = e.global_temps.get(&name).copied() {
                         match t.read {
                             Some(0) => {
                                 return Err(LullError::new(
                                     ErrorKind::TempExpiredError,
-                                    format!("temp '{}' okuma kotasi tukendi", name_arc),
+                                    format!("temp '{}' read quota exhausted", name_arc),
                                 ));
                             }
                             Some(n) => {
@@ -534,7 +538,7 @@ impl Vm {
                 } else if let Some(v) = stdlib::builtin_table(&name_arc) {
                     self.stack.push(v);
                 } else {
-                    return Err(self.rt(format!("tanimsiz: {}", name_arc)));
+                    return Err(self.rt(format!("undefined: {}", name_arc)));
                 }
             }
             OpCode::SetGlobal(cidx) => {
@@ -544,14 +548,14 @@ impl Vm {
                 let env = self.cur_env();
                 let mut e = env.borrow_mut();
                 let Some(g) = e.globals.get(&name) else {
-                    return Err(self.rt(format!("tanimsiz: {}", name_arc)));
+                    return Err(self.rt(format!("undefined: {}", name_arc)));
                 };
                 let is_val = g.is_val;
                 let type_tag = g.type_tag;
                 if is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        "sabit (val) global degiskene atama yapilamaz",
+                        "cannot assign to a constant (val) global variable",
                     ));
                 }
                 if let Some(tag) = type_tag {
@@ -561,14 +565,14 @@ impl Vm {
                     if t.is_val {
                         return Err(LullError::new(
                             ErrorKind::MutabilityError,
-                            format!("temp '{}' val oldugu icin yazilamaz", name_arc),
+                            format!("temp '{}' is val and cannot be written", name_arc),
                         ));
                     }
                     match t.write {
                         Some(0) => {
                             return Err(LullError::new(
                                 ErrorKind::TempExpiredError,
-                                format!("temp '{}' yazma kotasi tukendi", name_arc),
+                                format!("temp '{}' write quota exhausted", name_arc),
                             ));
                         }
                         Some(n) => {
@@ -597,7 +601,7 @@ impl Vm {
                 let env = self.cur_env();
                 let mut e = env.borrow_mut();
                 if e.globals.contains_key(&gname) {
-                    return Err(self.rt(format!("global '{}' zaten tanimli", gname_arc)));
+                    return Err(self.rt(format!("global '{}' is already defined", gname_arc)));
                 }
                 e.globals.insert(
                     gname.clone(),
@@ -631,7 +635,7 @@ impl Vm {
                     }
                     _ => {
                         return Err(self.type_err(format!(
-                            "'+' operatoru bu tiplerle kullanilamaz: {} ve {}",
+                            "'+' operator cannot be used with these types: {} and {}",
                             a.type_name(),
                             b.type_name()
                         )));
@@ -651,7 +655,7 @@ impl Vm {
                         _ => "^",
                     };
                     return Err(self.type_err(format!(
-                        "'{}' operatoru Number bekler, bulunan: {} ve {}",
+                        "'{}' operator expects Number, found: {} and {}",
                         sym,
                         a.type_name(),
                         b.type_name()
@@ -670,7 +674,7 @@ impl Vm {
                 let a = self.pop()?;
                 let Value::Number(x) = a else {
                     return Err(self.type_err(format!(
-                        "'-' operatoru Number bekler, bulunan: {}",
+                        "'-' operator expects Number, found: {}",
                         a.type_name()
                     )));
                 };
@@ -691,7 +695,7 @@ impl Vm {
                 let a = self.pop()?;
                 let (Value::Number(x), Value::Number(y)) = (&a, &b) else {
                     return Err(self.type_err(format!(
-                        "karsilastirma yalnizca Number ile yapilabilir, bulunan: {} ve {}",
+                        "comparison can only be done with Number, found: {} and {}",
                         a.type_name(),
                         b.type_name()
                     )));
@@ -743,7 +747,7 @@ impl Vm {
             OpCode::TableAppend => {
                 let value = self.pop()?;
                 let Some(Value::Table(t)) = self.stack.last() else {
-                    return Err(self.rt("table bekleniyordu (ic hata)"));
+                    return Err(self.rt("expected a table (internal error)"));
                 };
                 let t = t.clone();
                 t.borrow_mut().push(value)?;
@@ -753,7 +757,7 @@ impl Vm {
                 let value = self.pop()?;
                 let table = self.pop()?;
                 let Value::Table(t) = table else {
-                    return Err(self.rt("table bekleniyordu (ic hata)"));
+                    return Err(self.rt("expected a table (internal error)"));
                 };
                 t.borrow_mut().set(key, value)?;
                 self.stack.push(Value::Table(t));
@@ -763,7 +767,7 @@ impl Vm {
                 let key = self.pop()?;
                 let table = self.pop()?;
                 let Value::Table(t) = table else {
-                    return Err(self.rt("table bekleniyordu (ic hata)"));
+                    return Err(self.rt("expected a table (internal error)"));
                 };
                 t.borrow_mut().set(key, value)?;
                 self.stack.push(Value::Table(t));
@@ -784,7 +788,7 @@ impl Vm {
                 let object = self.pop()?;
                 let Value::Table(t) = object else {
                     return Err(self.type_err(format!(
-                        "index erisimi yalnizca Table icin yapilabilir, bulunan: {}",
+                        "index access can only be done on a Table, found: {}",
                         object.type_name()
                     )));
                 };
@@ -797,7 +801,7 @@ impl Vm {
                 let object = self.pop()?;
                 let Value::Table(t) = object else {
                     return Err(self.type_err(format!(
-                        "index atamasi yalnizca Table icin yapilabilir, bulunan: {}",
+                        "index assignment can only be done on a Table, found: {}",
                         object.type_name()
                     )));
                 };
@@ -810,7 +814,7 @@ impl Vm {
                     .temp_infos
                     .get(info_idx as usize)
                     .cloned()
-                    .ok_or_else(|| self.rt("gecersiz temp bilgisi (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid temp info (internal error)"))?;
                 let slot = ti.slot as usize;
                 let st = TempState {
                     read: ti.init_read,
@@ -819,7 +823,7 @@ impl Vm {
                 if let Some(t) = self.frames[fi].temps.get_mut(slot) {
                     *t = st;
                 } else {
-                    return Err(self.rt("gecersiz temp slotu (ic hata)"));
+                    return Err(self.rt("invalid temp slot (internal error)"));
                 }
             }
             OpCode::CheckTempMutable(tid) => {
@@ -827,7 +831,7 @@ impl Vm {
                 if is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        format!("temp '{}' val oldugu icin yazilamaz", name),
+                        format!("temp '{}' is val and cannot be written", name),
                     ));
                 }
                 if let TempLoc::Global(gname) = &loc {
@@ -836,7 +840,7 @@ impl Vm {
                     if e.global_temps.get(gname).map(|g| g.is_val).unwrap_or(false) {
                         return Err(LullError::new(
                             ErrorKind::MutabilityError,
-                            format!("temp '{}' val oldugu icin yazilamaz", name),
+                            format!("temp '{}' is val and cannot be written", name),
                         ));
                     }
                 }
@@ -848,7 +852,7 @@ impl Vm {
                     Some(0) => {
                         return Err(LullError::new(
                             ErrorKind::TempExpiredError,
-                            format!("temp '{}' okuma kotasi tukendi", name),
+                            format!("temp '{}' read quota exhausted", name),
                         ));
                     }
                     Some(n) => st.read = Some(n - 1),
@@ -862,7 +866,7 @@ impl Vm {
                             .stack
                             .get(idx)
                             .cloned()
-                            .ok_or_else(|| self.rt("gecersiz temp slotu (ic hata)"))?;
+                            .ok_or_else(|| self.rt("invalid temp slot (internal error)"))?;
                         match raw {
                             Value::Cell(c) => c.borrow().clone(),
                             other => other,
@@ -884,7 +888,7 @@ impl Vm {
                 if is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        format!("temp '{}' val oldugu icin yazilamaz", name),
+                        format!("temp '{}' is val and cannot be written", name),
                     ));
                 }
                 let value = self.pop()?;
@@ -893,7 +897,7 @@ impl Vm {
                     Some(0) => {
                         return Err(LullError::new(
                             ErrorKind::TempExpiredError,
-                            format!("temp '{}' yazma kotasi tukendi", name),
+                            format!("temp '{}' write quota exhausted", name),
                         ));
                     }
                     Some(n) => st.write = Some(n - 1),
@@ -904,7 +908,7 @@ impl Vm {
                     TempLoc::Frame(slot) => {
                         let idx = self.base() + *slot;
                         if idx >= self.stack.len() {
-                            return Err(self.rt("gecersiz temp slotu (ic hata)"));
+                            return Err(self.rt("invalid temp slot (internal error)"));
                         }
                         if let Value::Cell(c) = self.stack[idx].clone() {
                             *c.borrow_mut() = value;
@@ -918,7 +922,7 @@ impl Vm {
                         if let Some(g) = e.globals.get_mut(gname) {
                             g.value = value;
                         } else {
-                            return Err(self.rt(format!("tanimsiz: {}", gname)));
+                            return Err(self.rt(format!("undefined: {}", gname)));
                         }
                     }
                 }
@@ -938,12 +942,12 @@ impl Vm {
                 let (loc, is_val, name) = self.temp_loc(tid)?;
                 let w = self.pop()?;
                 let r = self.pop()?;
-                let new_read = quota_from_value(&r, "temp okuma kotasi")?;
-                let new_write = quota_from_value(&w, "temp yazma kotasi")?;
+                let new_read = quota_from_value(&r, "temp read quota")?;
+                let new_write = quota_from_value(&w, "temp write quota")?;
                 if is_val && new_write != Some(0) {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        format!("temp '{}' val oldugu icin yazma kotasi 0 olmalidir", name),
+                        format!("temp '{}' is val, so the write quota must be 0", name),
                     ));
                 }
                 self.set_temp_state(
@@ -959,14 +963,14 @@ impl Vm {
                 let (loc, is_val, name) = self.temp_loc(tid)?;
                 let w = self.pop()?;
                 let r = self.pop()?;
-                let dr = delta_from_value(&r, "temp okuma kotasi")?;
-                let dw = delta_from_value(&w, "temp yazma kotasi")?;
+                let dr = delta_from_value(&r, "temp read quota")?;
+                let dw = delta_from_value(&w, "temp write quota")?;
                 if is_val {
                     if let Some(d) = dw {
                         if d > 0 {
                             return Err(LullError::new(
                                 ErrorKind::MutabilityError,
-                                format!("temp '{}' val oldugu icin yazma kotasi artirilamaz", name),
+                                format!("temp '{}' is val, so the write quota cannot be increased", name),
                             ));
                         }
                     }
@@ -1011,7 +1015,7 @@ impl Vm {
             OpCode::IterNext(exit_ip) => {
                 let step = {
                     let Some(Value::Iter(it)) = self.stack.last() else {
-                        return Err(self.rt("yineleyici bekleniyordu (ic hata)"));
+                        return Err(self.rt("expected an iterator (internal error)"));
                     };
                     let it = it.clone();
                     let mut it = it.borrow_mut();
@@ -1038,7 +1042,7 @@ impl Vm {
             OpCode::MakeClosure(cidx) => {
                 let proto = match self.cur_const(cidx)? {
                     Constant::Function(p) => p,
-                    _ => return Err(self.rt("fonksiyon sabiti bekleniyordu (ic hata)")),
+                    _ => return Err(self.rt("expected a function constant (internal error)")),
                 };
                 let fi = self.cur_frame_idx();
                 let base = self.frames[fi].base;
@@ -1053,14 +1057,14 @@ impl Vm {
                                 Some(Value::Cell(c)) => upvalues.push(c.clone()),
                                 _ => {
                                     return Err(self.rt(
-                                        "yakalanan yerel degisken hucre degil (ic hata)",
+                                        "captured local variable is not a cell (internal error)",
                                     ))
                                 }
                             }
                         }
                         UpvalueSource::ParentUpvalue(i) => {
                             let Some(c) = parent_ups.get(i as usize) else {
-                                return Err(self.rt("gecersiz upvalue (ic hata)"));
+                                return Err(self.rt("invalid upvalue (internal error)"));
                             };
                             upvalues.push(c.clone());
                         }
@@ -1075,7 +1079,7 @@ impl Vm {
             OpCode::GetUpvalue(i) => {
                 let fi = self.cur_frame_idx();
                 let Some(cell) = self.frames[fi].upvalues.get(i as usize).cloned() else {
-                    return Err(self.rt("gecersiz upvalue (ic hata)"));
+                    return Err(self.rt("invalid upvalue (internal error)"));
                 };
                 let v = cell.borrow().clone();
                 self.stack.push(v);
@@ -1087,15 +1091,15 @@ impl Vm {
                     .upvalues
                     .get(i as usize)
                     .cloned()
-                    .ok_or_else(|| self.rt("gecersiz upvalue (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid upvalue (internal error)"))?;
                 let Some(cell) = self.frames[fi].upvalues.get(i as usize).cloned() else {
-                    return Err(self.rt("gecersiz upvalue (ic hata)"));
+                    return Err(self.rt("invalid upvalue (internal error)"));
                 };
                 let value = self.pop()?;
                 if desc.is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        "sabit (val) degiskene atama yapilamaz",
+                        "cannot assign to a constant (val) variable",
                     ));
                 }
                 if let Some(tag) = desc.type_tag {
@@ -1106,11 +1110,11 @@ impl Vm {
             OpCode::MakeClass(cidx) => {
                 let class_def = match self.cur_const(cidx)? {
                     Constant::Class(c) => c,
-                    _ => return Err(self.rt("sinif sabiti bekleniyordu (ic hata)")),
+                    _ => return Err(self.rt("expected a class constant (internal error)")),
                 };
                 let total = class_def.fields.len() + class_def.methods.len();
                 if self.stack.len() < total {
-                    return Err(self.rt("yigin alt tasmasi (sinif)"));
+                    return Err(self.rt("stack underflow (class)"));
                 }
                 let start = self.stack.len() - total;
                 let popped = self.stack.split_off(start);
@@ -1119,10 +1123,10 @@ impl Vm {
                 let mut field_index = HashMap::new();
                 for (i, fd) in class_def.fields.iter().enumerate() {
                     let Some(v) = it.next() else {
-                        return Err(self.rt("eksik alan baslatici (ic hata)"));
+                        return Err(self.rt("missing field initializer (internal error)"));
                     };
                     let Value::Closure(cl) = v else {
-                        return Err(self.rt("alan baslatici closure bekleniyordu (ic hata)"));
+                        return Err(self.rt("field initializer must be a closure (internal error)"));
                     };
                     field_index.insert(fd.name.clone(), i);
                     fields.push(FieldDef {
@@ -1136,10 +1140,10 @@ impl Vm {
                 let mut methods = HashMap::new();
                 for md in &class_def.methods {
                     let Some(v) = it.next() else {
-                        return Err(self.rt("eksik metot closure (ic hata)"));
+                        return Err(self.rt("missing method closure (internal error)"));
                     };
                     let Value::Closure(cl) = v else {
-                        return Err(self.rt("metot closure bekleniyordu (ic hata)"));
+                        return Err(self.rt("expected a method closure (internal error)"));
                     };
                     methods.insert(
                         md.name.clone(),
@@ -1163,7 +1167,7 @@ impl Vm {
             OpCode::Call(argc) => {
                 let argc = argc as usize;
                 if self.stack.len() < argc + 1 {
-                    return Err(self.rt("yigin alt tasmasi (cagri)"));
+                    return Err(self.rt("stack underflow (call)"));
                 }
                 let args = self.stack.split_off(self.stack.len() - argc);
                 let callee = self.pop()?;
@@ -1171,7 +1175,7 @@ impl Vm {
             }
             OpCode::Return => {
                 let value = self.pop()?;
-                let frame = self.frames.pop().ok_or_else(|| self.rt("cerceve yok"))?;
+                let frame = self.frames.pop().ok_or_else(|| self.rt("no frame"))?;
                 self.stack.truncate(frame.base);
                 while self
                     .handlers
@@ -1180,8 +1184,8 @@ impl Vm {
                 {
                     self.handlers.pop();
                 }
-                // Değeri çağıranın yığınına bırak. İç içe `run_until` hedefe
-                // ulaştıysa bu değeri geri alıp çağırana döndürür.
+                // Leave the value on the caller's stack. If the nested `run_until`
+                // reached its target, it takes this value back and returns it to the caller.
                 self.stack.push(value.clone());
                 return Ok(Step::Return(value));
             }
@@ -1191,14 +1195,14 @@ impl Vm {
                     .stack
                     .get(idx)
                     .cloned()
-                    .ok_or_else(|| self.rt("gecersiz loop gecikme slotu (ic hata)"))?;
+                    .ok_or_else(|| self.rt("invalid loop delay slot (internal error)"))?;
                 let Value::Number(n) = v else {
                     return Err(type_error("Number", &v));
                 };
                 if n.is_nan() || n.is_infinite() || n < 0.0 {
                     return Err(LullError::new(
                         ErrorKind::ValueError,
-                        format!("loop gecikmesi negatif olamaz: {}", n),
+                        format!("loop delay cannot be negative: {}", n),
                     ));
                 }
                 self.host.sleep_micros(n as u64);
@@ -1216,7 +1220,7 @@ impl Vm {
             }
             OpCode::PopTry => {
                 if self.handlers.pop().is_none() {
-                    return Err(self.rt("PopTry: aktif try yok (ic hata)"));
+                    return Err(self.rt("PopTry: no active try (internal error)"));
                 }
             }
             OpCode::Import => {
@@ -1230,7 +1234,7 @@ impl Vm {
             OpCode::ThrowVal => {
                 return Err(LullError::new(
                     ErrorKind::MutabilityError,
-                    "sabit (val) degiskene atama yapilamaz",
+                    "cannot assign to a constant (val) variable",
                 ));
             }
         }
@@ -1238,7 +1242,7 @@ impl Vm {
     }
 
     // ------------------------------------------------------------------
-    // Çağrı / sınıf / üye / import
+    // Call / class / member / import
     // ------------------------------------------------------------------
 
     fn do_call(&mut self, callee: Value, args: Vec<Value>) -> Result<Step, LullError> {
@@ -1265,7 +1269,7 @@ impl Vm {
             }
             Value::Class(class) => self.construct_instance(&class, args),
             other => Err(self.type_err(format!(
-                "cagrilabilir degil: {}",
+                "not callable: {}",
                 other.type_name()
             ))),
         }
@@ -1285,9 +1289,9 @@ impl Vm {
         for a in args {
             self.stack.push(a);
         }
-        // Eksik isteğe bağlı parametreler için `nil` doldur (varsayılan
-        // değer prologu bu slotları okur). Gövde yerelleri ise bildirimleri
-        // derlenirken operand yığınına itilir; burada önceden doldurulmaz.
+        // Fill `nil` for missing optional parameters (the default
+        // value prologue reads these slots). Body locals, however, are pushed onto the
+        // operand stack when their declarations are compiled; they are not pre-filled here.
         while self.stack.len() - base < proto.arity as usize {
             self.stack.push(Value::Nil);
         }
@@ -1339,20 +1343,20 @@ impl Vm {
     fn arity_runtime_error(&self, name: &str, proto: &FunctionProto, got: usize) -> LullError {
         let msg = if proto.min_arity == proto.arity {
             format!(
-                "'{}' fonksiyonu tam olarak {} arguman bekler, verilen: {}",
+                "'{}' function expects exactly {} argument(s), got: {}",
                 name, proto.arity, got
             )
         } else {
             format!(
-                "'{}' fonksiyonu {}..{} arguman bekler, verilen: {}",
+                "'{}' function expects {}..{} argument(s), got: {}",
                 name, proto.min_arity, proto.arity, got
             )
         };
         LullError::new(ErrorKind::RuntimeError, msg)
     }
 
-    /// Alan başlatıcı veya `init` closure'ını bloklayarak çalıştırır.
-    /// `Ok(None)` => hata dış `try` yakalayıcısına sarıldı (kontrol çağırana döner).
+    /// Runs a field initializer or `init` closure blocking.
+    /// `Ok(None)` => the error was unwound to an outer `try` handler (control returns to the caller).
     fn call_ctor_closure(
         &mut self,
         closure: &Rc<Closure>,
@@ -1401,7 +1405,7 @@ impl Vm {
             class: class.clone(),
             fields: RefCell::new(HashMap::new()),
         });
-        // 1) Alan başlatıcıları sırayla çalıştır.
+        // 1) Run field initializers in order.
         for fd in &class.fields {
             let Some(v) = self.call_ctor_closure(&fd.init, &instance, class.id, Vec::new())?
             else {
@@ -1409,7 +1413,7 @@ impl Vm {
             };
             instance.fields.borrow_mut().insert(fd.name.clone(), v);
         }
-        // 2) init varsa çağır.
+        // 2) Call init if present.
         if let Some(md) = class.methods.get("init") {
             match self.call_ctor_closure(&md.closure, &instance, class.id, args)? {
                 Some(_) => {}
@@ -1417,7 +1421,7 @@ impl Vm {
             }
         } else if !args.is_empty() {
             return Err(self.rt(format!(
-                "'{}' sinifi {} arguman kabul etmiyor (init yok)",
+                "'{}' class does not accept {} argument(s) (no init)",
                 class.name,
                 args.len()
             )));
@@ -1443,7 +1447,7 @@ impl Vm {
                     Ok(())
                 } else {
                     Err(self.type_err(format!(
-                        "{} uzerinde '{}' uyesi yok",
+                        "{} has no member '{}'",
                         object.type_name(),
                         name
                     )))
@@ -1462,7 +1466,7 @@ impl Vm {
                         if !allowed {
                             return Err(LullError::new(
                                 ErrorKind::AccessError,
-                                format!("ozel alana erisim: {}", name),
+                                format!("access to private field: {}", name),
                             ));
                         }
                     }
@@ -1485,7 +1489,7 @@ impl Vm {
                         if !allowed {
                             return Err(LullError::new(
                                 ErrorKind::AccessError,
-                                format!("ozel metoda erisim: {}", name),
+                                format!("access to private method: {}", name),
                             ));
                         }
                     }
@@ -1497,12 +1501,12 @@ impl Vm {
                     return Ok(());
                 }
                 Err(self.rt(format!(
-                    "'{}' uzerinde '{}' uyesi yok",
+                    "{} has no member '{}'",
                     class.name, name
                 )))
             }
             _ => Err(self.type_err(format!(
-                "{} uzerinde uye erisimi yapilamaz",
+                "member access is not allowed on {}",
                 object.type_name()
             ))),
         }
@@ -1523,7 +1527,7 @@ impl Vm {
                 let class = &inst.class;
                 let Some(&fi) = class.field_index.get(&*name) else {
                     return Err(self.rt(format!(
-                        "'{}' uzerinde '{}' alani yok",
+                        "{} has no field '{}'",
                         class.name, name
                     )));
                 };
@@ -1531,13 +1535,13 @@ impl Vm {
                 if !fd.is_public && !allowed {
                     return Err(LullError::new(
                         ErrorKind::AccessError,
-                        format!("ozel alana erisim: {}", name),
+                        format!("access to private field: {}", name),
                     ));
                 }
                 if fd.is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
-                        "sabit (val) alana atama yapilamaz",
+                        "cannot assign to a constant (val) field",
                     ));
                 }
                 if let Some(tag) = fd.type_tag {
@@ -1549,7 +1553,7 @@ impl Vm {
                 Ok(())
             }
             other => Err(self.type_err(format!(
-                "{} uzerinde uye atanamaz",
+                "cannot assign a member on {}",
                 other.type_name()
             ))),
         }
@@ -1574,7 +1578,7 @@ impl Vm {
             .map_err(|e| {
                 LullError::new(
                     ErrorKind::ImportError,
-                    format!("modul cozumlenemedi '{}': {}", target, e),
+                    format!("could not resolve module '{}': {}", target, e),
                 )
             })?;
         if let Some(state) = self.modules.get(&resolved) {
@@ -1587,7 +1591,7 @@ impl Vm {
                 ModuleState::Loading => {
                     return Err(LullError::new(
                         ErrorKind::ImportError,
-                        format!("dongusel import tespit edildi: {}", resolved),
+                        format!("cyclic import detected: {}", resolved),
                     ));
                 }
             }
@@ -1595,7 +1599,7 @@ impl Vm {
         let source = self.host.load_module(&resolved).map_err(|e| {
             LullError::new(
                 ErrorKind::ImportError,
-                format!("modul yuklenemedi '{}': {}", resolved, e),
+                format!("could not load module '{}': {}", resolved, e),
             )
         })?;
         let program = crate::engine::parse_program(&source, &resolved)?;
@@ -1709,7 +1713,7 @@ fn check_type(tag: TypeTag, value: &Value) -> Result<(), LullError> {
     Err(LullError::new(
         ErrorKind::TypeError,
         format!(
-            "tip uyusmazligi: {} bekleniyordu, bulunan: {}",
+            "type mismatch: expected {}, found: {}",
             tag.as_str(),
             value.type_name()
         ),
@@ -1730,7 +1734,7 @@ fn quota_from_value(v: &Value, what: &str) -> Result<Option<u32>, LullError> {
             if !n.is_finite() || *n < 0.0 || n.fract() != 0.0 || *n > u32::MAX as f64 {
                 Err(LullError::new(
                     ErrorKind::ValueError,
-                    format!("{} negatif olmayan tam sayi veya nil olmalidir", what),
+                    format!("{} must be a non-negative integer or nil", what),
                 ))
             } else {
                 Ok(Some(*n as u32))
@@ -1739,7 +1743,7 @@ fn quota_from_value(v: &Value, what: &str) -> Result<Option<u32>, LullError> {
         other => Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "{} Number veya nil olmalidir, bulunan: {}",
+                "{} must be Number or nil, found: {}",
                 what,
                 other.type_name()
             ),
@@ -1754,7 +1758,7 @@ fn delta_from_value(v: &Value, what: &str) -> Result<Option<i64>, LullError> {
             if !n.is_finite() || n.fract() != 0.0 || n.abs() > 1e15 {
                 Err(LullError::new(
                     ErrorKind::ValueError,
-                    format!("{} tam sayi veya nil olmalidir", what),
+                    format!("{} must be an integer or nil", what),
                 ))
             } else {
                 Ok(Some(*n as i64))
@@ -1763,7 +1767,7 @@ fn delta_from_value(v: &Value, what: &str) -> Result<Option<i64>, LullError> {
         other => Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "{} Number veya nil olmalidir, bulunan: {}",
+                "{} must be Number or nil, found: {}",
                 what,
                 other.type_name()
             ),

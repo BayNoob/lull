@@ -1,16 +1,16 @@
-//! `lull` token türleri.
+//! `lull` token types.
 
 use std::fmt;
 
-/// Lexer'ın ürettiği tek bir token.
+/// A single token produced by the lexer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
     pub kind: TokenKind,
-    /// 1 tabanlı satır.
+    /// 1-based line.
     pub line: u32,
-    /// 1 tabanlı sütun.
+    /// 1-based column.
     pub col: u32,
-    /// Bu tokendan önce en az bir satır sonu (veya dosya başı) var mı?
+    /// Is there at least one newline (or the start of the file) before this token?
     pub newline_before: bool,
 }
 
@@ -24,28 +24,28 @@ impl Token {
         }
     }
 
-    /// Aynı varyant mı? (payload'lı token'lar için `discriminant` karşılaştırması.)
+    /// Same variant? (`discriminant` comparison for tokens with payloads.)
     pub fn is_variant(&self, other: &TokenKind) -> bool {
         std::mem::discriminant(&self.kind) == std::mem::discriminant(other)
     }
 }
 
 impl TokenKind {
-    /// İki token türünün varyantı aynı mı?
+    /// Do two token kinds share the same variant?
     pub fn same_variant(&self, other: &TokenKind) -> bool {
         std::mem::discriminant(self) == std::mem::discriminant(other)
     }
 }
 
-/// Token türleri.
+/// Token kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
-    // --- Literaller ---
+    // --- Literals ---
     Number(f64),
     String(String),
     Ident(String),
 
-    // --- Anahtar kelimeler ---
+    // --- Keywords ---
     Var,
     Val,
     Temp,
@@ -82,7 +82,7 @@ pub enum TokenKind {
     Nil,
     Import,
 
-    // --- Noktalama / operatörler ---
+    // --- Punctuation / operators ---
     Dot,
     LParen,
     RParen,
@@ -119,7 +119,7 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// İnsan-okur mnemonic (disassembler / test / hata mesajları için).
+    /// Human-readable mnemonic (for the disassembler / tests / error messages).
     pub fn mnemonic(&self) -> String {
         match self {
             TokenKind::Number(n) => format!("Number({})", n),

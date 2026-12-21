@@ -1,131 +1,131 @@
 'use strict';
 
-// lull otomatik tamamlama verisi ve saf tamamlama mantigi.
-// Bu dosya `vscode` modulune bagimli degildir; `node test/core.test.js` ile test edilir.
+// lull autocomplete data and pure completion logic.
+// This file does not depend on the `vscode` module; it is tested with `node test/core.test.js`.
 
 const KEYWORDS = [
-  { label: 'var', kind: 'keyword', detail: 'Degistirilebilir degisken' },
-  { label: 'val', kind: 'keyword', detail: 'Sabit degisken (yeniden atanamaz)' },
-  { label: 'function', kind: 'keyword', detail: 'Fonksiyon tanimi' },
-  { label: 'class', kind: 'keyword', detail: 'Sinif tanimi' },
-  { label: 'public', kind: 'keyword', detail: 'Global / sinifta public uye' },
-  { label: 'private', kind: 'keyword', detail: 'Local / sinifta private uye' },
-  { label: 'local', kind: 'keyword', detail: 'Yerel kapsam (private esdegeri)' },
-  { label: 'global', kind: 'keyword', detail: 'Global kapsam (public esdegeri)' },
-  { label: 'self', kind: 'keyword', detail: 'Metot icindeki sinif ornegi' },
-  { label: 'temp', kind: 'keyword', detail: 'temp(okuma, yazma) kotali degisken' },
-  { label: 'if', kind: 'keyword', detail: 'if kosul { ... }' },
-  { label: 'elseif', kind: 'keyword', detail: 'elseif kosul { ... }' },
+  { label: 'var', kind: 'keyword', detail: 'Mutable variable' },
+  { label: 'val', kind: 'keyword', detail: 'Constant variable (cannot be reassigned)' },
+  { label: 'function', kind: 'keyword', detail: 'Function declaration' },
+  { label: 'class', kind: 'keyword', detail: 'Class declaration' },
+  { label: 'public', kind: 'keyword', detail: 'Global / public class member' },
+  { label: 'private', kind: 'keyword', detail: 'Local / private class member' },
+  { label: 'local', kind: 'keyword', detail: 'Local scope (alias of private)' },
+  { label: 'global', kind: 'keyword', detail: 'Global scope (alias of public)' },
+  { label: 'self', kind: 'keyword', detail: 'Class instance inside a method' },
+  { label: 'temp', kind: 'keyword', detail: 'temp(read, write) quota variable' },
+  { label: 'if', kind: 'keyword', detail: 'if condition { ... }' },
+  { label: 'elseif', kind: 'keyword', detail: 'elseif condition { ... }' },
   { label: 'else', kind: 'keyword', detail: 'else { ... }' },
-  { label: 'then', kind: 'keyword', detail: 'Opsiyonel: if ... then { ... }' },
-  { label: 'while', kind: 'keyword', detail: 'while kosul { ... }' },
-  { label: 'do', kind: 'keyword', detail: 'Opsiyonel: while/for ... do { ... }' },
+  { label: 'then', kind: 'keyword', detail: 'Optional: if ... then { ... }' },
+  { label: 'while', kind: 'keyword', detail: 'while condition { ... }' },
+  { label: 'do', kind: 'keyword', detail: 'Optional: while/for ... do { ... }' },
   { label: 'for', kind: 'keyword', detail: 'for i = 0, i < n, i++ { ... }' },
   { label: 'in', kind: 'keyword', detail: 'for k, v in pairs(tbl) { ... }' },
-  { label: 'loop', kind: 'keyword', detail: 'loop { ... } / loop(mikrosaniye) { ... }' },
-  { label: 'repeat', kind: 'keyword', detail: 'repeat { ... } until kosul' },
-  { label: 'until', kind: 'keyword', detail: 'repeat ... until kosul' },
-  { label: 'switch', kind: 'keyword', detail: 'switch deger { case ... } / switch { case kosul }' },
-  { label: 'case', kind: 'keyword', detail: 'switch case dali' },
-  { label: 'default', kind: 'keyword', detail: 'switch varsayilan dali' },
-  { label: 'break', kind: 'keyword', detail: 'Donguyu / switch dali kes' },
-  { label: 'continue', kind: 'keyword', detail: 'Sonraki dongu turuna gec' },
-  { label: 'try', kind: 'keyword', detail: 'try { ... } catch hata { ... }' },
-  { label: 'catch', kind: 'keyword', detail: 'Hata yakalama blogu' },
-  { label: 'return', kind: 'keyword', detail: 'Deger dondur' },
-  { label: 'and', kind: 'keyword', detail: 'Mantiksal VE (kisa devreli)' },
-  { label: 'or', kind: 'keyword', detail: 'Mantiksal VEYA (kisa devreli)' },
-  { label: 'not', kind: 'keyword', detail: 'Mantiksal degil' },
+  { label: 'loop', kind: 'keyword', detail: 'loop { ... } / loop(microseconds) { ... }' },
+  { label: 'repeat', kind: 'keyword', detail: 'repeat { ... } until condition' },
+  { label: 'until', kind: 'keyword', detail: 'repeat ... until condition' },
+  { label: 'switch', kind: 'keyword', detail: 'switch value { case ... } / switch { case condition }' },
+  { label: 'case', kind: 'keyword', detail: 'switch case branch' },
+  { label: 'default', kind: 'keyword', detail: 'switch default branch' },
+  { label: 'break', kind: 'keyword', detail: 'Break the loop / switch branch' },
+  { label: 'continue', kind: 'keyword', detail: 'Continue to the next loop iteration' },
+  { label: 'try', kind: 'keyword', detail: 'try { ... } catch err { ... }' },
+  { label: 'catch', kind: 'keyword', detail: 'Error handling block' },
+  { label: 'return', kind: 'keyword', detail: 'Return a value' },
+  { label: 'and', kind: 'keyword', detail: 'Logical AND (short-circuit)' },
+  { label: 'or', kind: 'keyword', detail: 'Logical OR (short-circuit)' },
+  { label: 'not', kind: 'keyword', detail: 'Logical negation' },
 ];
 
 const TYPES = [
-  { label: 'Number', kind: 'type', detail: 'Sayi (f64)' },
-  { label: 'String', kind: 'type', detail: 'Metin' },
+  { label: 'Number', kind: 'type', detail: 'Number (f64)' },
+  { label: 'String', kind: 'type', detail: 'Text' },
   { label: 'Boolean', kind: 'type', detail: 'true / false' },
-  { label: 'Table', kind: 'type', detail: 'Birlesik dizi + harita' },
-  { label: 'Function', kind: 'type', detail: 'Fonksiyon / closure' },
-  { label: 'Class', kind: 'type', detail: 'Sinif' },
-  { label: 'Instance', kind: 'type', detail: 'Sinif ornegi' },
+  { label: 'Table', kind: 'type', detail: 'Unified array + map' },
+  { label: 'Function', kind: 'type', detail: 'Function / closure' },
+  { label: 'Class', kind: 'type', detail: 'Class' },
+  { label: 'Instance', kind: 'type', detail: 'Class instance' },
   { label: 'Thread', kind: 'type', detail: 'task thread handle' },
-  { label: 'Channel', kind: 'type', detail: 'task kanali' },
-  { label: 'Any', kind: 'type', detail: 'Herhangi bir tip' },
-  { label: 'Nil', kind: 'type', detail: 'nil tipi' },
+  { label: 'Channel', kind: 'type', detail: 'task channel' },
+  { label: 'Any', kind: 'type', detail: 'Any type' },
+  { label: 'Nil', kind: 'type', detail: 'nil type' },
 ];
 
 const CONSTANTS = [
-  { label: 'true', kind: 'constant', detail: 'Boolean dogru' },
-  { label: 'false', kind: 'constant', detail: 'Boolean yanlis' },
-  { label: 'nil', kind: 'constant', detail: 'Bos deger' },
+  { label: 'true', kind: 'constant', detail: 'Boolean true' },
+  { label: 'false', kind: 'constant', detail: 'Boolean false' },
+  { label: 'nil', kind: 'constant', detail: 'Empty value' },
 ];
 
 const BUILTINS = [
-  { label: 'print', kind: 'builtin', detail: 'print(...degerler) -> nil', documentation: 'Argumanlari tek boslukla birlestirip tek satir yazar.' },
-  { label: 'input', kind: 'builtin', detail: 'input(prompt?) -> String', documentation: 'Host uzerinden kullanicidan satir okur.' },
-  { label: 'pairs', kind: 'builtin', detail: 'pairs(tablo) -> yalniz for-in', documentation: 'Yalnizca `for k, v in pairs(tablo)` ozel formunda kullanilir.' },
-  { label: 'len', kind: 'builtin', detail: 'len(x) -> Number', documentation: 'String veya Table uzunlugu.' },
-  { label: 'typeof', kind: 'builtin', detail: 'typeof(x) -> String', documentation: 'Degerin tip adini dondurur.' },
-  { label: 'toString', kind: 'builtin', detail: 'toString(x) -> String', documentation: 'Degeri String\'e cevirir.' },
-  { label: 'toNumber', kind: 'builtin', detail: 'toNumber(x) -> Number | nil', documentation: 'Sayiya cevirir; basarisizsa nil.' },
-  { label: 'error', kind: 'builtin', detail: 'error(mesaj)', documentation: 'RuntimeError firlatir; try/catch ile yakalanabilir.' },
-  { label: 'import', kind: 'builtin', detail: 'import("dosya.lull") -> Table | Any', documentation: 'Modulu yukler (bir kez calisir, cache\'lenir).' },
+  { label: 'print', kind: 'builtin', detail: 'print(...values) -> nil', documentation: 'Joins arguments with a single space and writes one line.' },
+  { label: 'input', kind: 'builtin', detail: 'input(prompt?) -> String', documentation: 'Reads a line from the user through the Host.' },
+  { label: 'pairs', kind: 'builtin', detail: 'pairs(table) -> for-in only', documentation: 'Only used in the special form `for k, v in pairs(table)`.' },
+  { label: 'len', kind: 'builtin', detail: 'len(x) -> Number', documentation: 'Length of a String or Table.' },
+  { label: 'typeof', kind: 'builtin', detail: 'typeof(x) -> String', documentation: 'Returns the type name of a value.' },
+  { label: 'toString', kind: 'builtin', detail: 'toString(x) -> String', documentation: 'Converts a value to a String.' },
+  { label: 'toNumber', kind: 'builtin', detail: 'toNumber(x) -> Number | nil', documentation: 'Converts to a number; nil on failure.' },
+  { label: 'error', kind: 'builtin', detail: 'error(message)', documentation: 'Raises a RuntimeError; catchable with try/catch.' },
+  { label: 'import', kind: 'builtin', detail: 'import("file.lull") -> Table | Any', documentation: 'Loads a module (runs once, cached).' },
 ];
 
 const MEMBER_GROUPS = {
   time: {
-    detail: 'time kutuphanesi',
+    detail: 'time library',
     members: [
-      { label: 'sleep', kind: 'method', detail: 'time.sleep(sn) -> nil', documentation: 'Verilen saniye kadar uyur.' },
-      { label: 'wait', kind: 'method', detail: 'time.wait(sn) -> Number', documentation: 'Verilen sureyi bekler, gecen gercek sureyi saniye olarak dondurur.' },
-      { label: 'clock', kind: 'method', detail: 'time.clock() -> Number', documentation: 'Baslangictan beri gecen sureyi saniye olarak dondurur.' },
-      { label: 'os', kind: 'method', detail: 'time.os() -> String', documentation: 'Isletim sistemi adini dondurur.' },
-      { label: 'date', kind: 'method', detail: 'time.date(fmt?) -> String', documentation: 'UTC tarih/saat metni; varsayilan bicim `YYYY-MM-DD HH:mm:ss`.' },
+      { label: 'sleep', kind: 'method', detail: 'time.sleep(secs) -> nil', documentation: 'Sleeps for the given number of seconds.' },
+      { label: 'wait', kind: 'method', detail: 'time.wait(secs) -> Number', documentation: 'Waits for the given duration and returns the actual elapsed seconds.' },
+      { label: 'clock', kind: 'method', detail: 'time.clock() -> Number', documentation: 'Returns seconds elapsed since start.' },
+      { label: 'os', kind: 'method', detail: 'time.os() -> String', documentation: 'Returns the operating system name.' },
+      { label: 'date', kind: 'method', detail: 'time.date(fmt?) -> String', documentation: 'UTC date/time text; default format `YYYY-MM-DD HH:mm:ss`.' },
     ],
   },
   task: {
-    detail: 'task kutuphanesi',
+    detail: 'task library',
     members: [
-      { label: 'spawn', kind: 'method', detail: 'task.spawn(fn, ...args) -> Thread', documentation: 'Izole VM ile thread handle olusturur; `.start()` gerekir.' },
-      { label: 'thread', kind: 'method', detail: 'task.thread(fn, ...args) -> Thread', documentation: 'Izole VM ile thread handle olusturur; `.start()` gerekir.' },
-      { label: 'channel', kind: 'method', detail: 'task.channel() -> Channel', documentation: 'Thread\'ler arasi kanal olusturur.' },
+      { label: 'spawn', kind: 'method', detail: 'task.spawn(fn, ...args) -> Thread', documentation: 'Creates an isolated-VM thread handle; call `.start()` to run it.' },
+      { label: 'thread', kind: 'method', detail: 'task.thread(fn, ...args) -> Thread', documentation: 'Creates an isolated-VM thread handle; call `.start()` to run it.' },
+      { label: 'channel', kind: 'method', detail: 'task.channel() -> Channel', documentation: 'Creates an inter-thread channel.' },
     ],
   },
   temp: {
-    detail: 'temp yardimcilari',
+    detail: 'temp helpers',
     members: [
-      { label: 'left', kind: 'method', detail: 'temp.left(x) -> Table', documentation: 'Kalan `[read = r, write = w]` kotasini dondurur.' },
-      { label: 'set', kind: 'method', detail: 'temp.set(x, r, w) -> nil', documentation: 'Kotayi bastan ayarlar.' },
-      { label: 'add', kind: 'method', detail: 'temp.add(x, dr, dw) -> nil', documentation: 'Kotaya ekler/eksiltir (alt sinir 0).' },
-      { label: 'lock', kind: 'method', detail: 'temp.lock(x) -> nil', documentation: 'Kalan kotayi (0, 0) yapar.' },
+      { label: 'left', kind: 'method', detail: 'temp.left(x) -> Table', documentation: 'Returns remaining quota as `[read = r, write = w]`.' },
+      { label: 'set', kind: 'method', detail: 'temp.set(x, r, w) -> nil', documentation: 'Resets the quota from scratch.' },
+      { label: 'add', kind: 'method', detail: 'temp.add(x, dr, dw) -> nil', documentation: 'Adds/subtracts quota (lower bound 0).' },
+      { label: 'lock', kind: 'method', detail: 'temp.lock(x) -> nil', documentation: 'Sets remaining quota to (0, 0).' },
     ],
   },
 };
 
 const COMMON_METHODS = [
-  { label: 'len', kind: 'method', detail: '.len() -> Number', documentation: 'String veya Table uzunlugu.' },
-  { label: 'upper', kind: 'method', detail: '.upper() -> String', documentation: 'String\'i buyuk harfe cevirir.' },
-  { label: 'lower', kind: 'method', detail: '.lower() -> String', documentation: 'String\'i kucuk harfe cevirir.' },
-  { label: 'trim', kind: 'method', detail: '.trim() -> String', documentation: 'Bastaki/sondaki bosluklari temizler.' },
-  { label: 'contains', kind: 'method', detail: '.contains(s) -> Boolean', documentation: 'String icinde alt metin arar.' },
-  { label: 'push', kind: 'method', detail: '.push(v) -> nil', documentation: 'Table\'in sonuna eleman ekler.' },
-  { label: 'pop', kind: 'method', detail: '.pop() -> Any', documentation: 'Table\'in son elemanini cikarir.' },
-  { label: 'hasKey', kind: 'method', detail: '.hasKey(k) -> Boolean', documentation: 'Table\'de anahtar var mi.' },
-  { label: 'remove', kind: 'method', detail: '.remove(k) -> Any', documentation: 'Anahtari Table\'den siler.' },
-  { label: 'toString', kind: 'method', detail: '.toString() -> String', documentation: 'Sayiyi String\'e cevirir.' },
-  { label: 'floor', kind: 'method', detail: '.floor() -> Number', documentation: 'Asagi yuvarlar.' },
-  { label: 'ceil', kind: 'method', detail: '.ceil() -> Number', documentation: 'Yukari yuvarlar.' },
-  { label: 'abs', kind: 'method', detail: '.abs() -> Number', documentation: 'Mutlak deger.' },
-  { label: 'start', kind: 'method', detail: '.start() -> nil', documentation: 'Thread\'i baslatir.' },
-  { label: 'join', kind: 'method', detail: '.join() -> nil', documentation: 'Thread\'in bitmesini bekler.' },
-  { label: 'cancel', kind: 'method', detail: '.cancel() -> nil', documentation: 'Thread\'i iptal eder.' },
+  { label: 'len', kind: 'method', detail: '.len() -> Number', documentation: 'Length of a String or Table.' },
+  { label: 'upper', kind: 'method', detail: '.upper() -> String', documentation: 'Converts a String to upper case.' },
+  { label: 'lower', kind: 'method', detail: '.lower() -> String', documentation: 'Converts a String to lower case.' },
+  { label: 'trim', kind: 'method', detail: '.trim() -> String', documentation: 'Trims leading and trailing whitespace.' },
+  { label: 'contains', kind: 'method', detail: '.contains(s) -> Boolean', documentation: 'Checks whether a String contains a substring.' },
+  { label: 'push', kind: 'method', detail: '.push(v) -> nil', documentation: 'Appends an element to a Table.' },
+  { label: 'pop', kind: 'method', detail: '.pop() -> Any', documentation: 'Removes and returns the last Table element.' },
+  { label: 'hasKey', kind: 'method', detail: '.hasKey(k) -> Boolean', documentation: 'Checks whether a Table has a key.' },
+  { label: 'remove', kind: 'method', detail: '.remove(k) -> Any', documentation: 'Removes a key from a Table.' },
+  { label: 'toString', kind: 'method', detail: '.toString() -> String', documentation: 'Converts a Number to a String.' },
+  { label: 'floor', kind: 'method', detail: '.floor() -> Number', documentation: 'Rounds down.' },
+  { label: 'ceil', kind: 'method', detail: '.ceil() -> Number', documentation: 'Rounds up.' },
+  { label: 'abs', kind: 'method', detail: '.abs() -> Number', documentation: 'Absolute value.' },
+  { label: 'start', kind: 'method', detail: '.start() -> nil', documentation: 'Starts the Thread.' },
+  { label: 'join', kind: 'method', detail: '.join() -> nil', documentation: 'Waits for the Thread to finish.' },
+  { label: 'cancel', kind: 'method', detail: '.cancel() -> nil', documentation: 'Cancels the Thread.' },
   { label: 'status', kind: 'method', detail: '.status() -> String', documentation: '"ready" | "running" | "done" | "cancelled".' },
-  { label: 'send', kind: 'method', detail: '.send(deger) -> nil', documentation: 'Kanala deger yollar.' },
-  { label: 'recv', kind: 'method', detail: '.recv() -> Any', documentation: 'Kanaldan deger gelene kadar bekler.' },
-  { label: 'tryRecv', kind: 'method', detail: '.tryRecv() -> Any', documentation: 'Kanalda deger varsa dondurur, yoksa nil.' },
+  { label: 'send', kind: 'method', detail: '.send(value) -> nil', documentation: 'Sends a value to a Channel.' },
+  { label: 'recv', kind: 'method', detail: '.recv() -> Any', documentation: 'Waits for a value from a Channel.' },
+  { label: 'tryRecv', kind: 'method', detail: '.tryRecv() -> Any', documentation: 'Returns a value if available, otherwise nil.' },
 ];
 
 const ERROR_MEMBERS = [
-  { label: 'kind', kind: 'property', detail: 'String hata turu', documentation: 'Ornek: `String`, `TypeError`, `TempExpiredError`.' },
-  { label: 'message', kind: 'property', detail: 'String hata mesaji', documentation: 'Hata aciklamasi.' },
+  { label: 'kind', kind: 'property', detail: 'String error kind', documentation: 'For example: `String`, `TypeError`, `TempExpiredError`.' },
+  { label: 'message', kind: 'property', detail: 'String error message', documentation: 'Error description.' },
 ];
 
 function addSymbol(map, entry) {
@@ -153,14 +153,14 @@ function splitParams(raw) {
     .filter((name) => /^[A-Za-z_]\w*$/.test(name));
 }
 
-/** Belgedeki degisken, fonksiyon, parametre, dongu ve catch adlarini toplar. */
+/** Collects variable, function, parameter, loop, and catch names from the document. */
 function scanSymbols(text) {
   const map = new Map();
   let m;
 
   const declRe = /\b(?:public|private|global|local)?\s*(var|val)\s+([A-Za-z_]\w*)/g;
   while ((m = declRe.exec(text)) !== null) {
-    addSymbol(map, { label: m[2], kind: 'variable', detail: `${m[1]} degiskeni` });
+    addSymbol(map, { label: m[2], kind: 'variable', detail: `${m[1]} variable` });
   }
 
   const fnRe = /\bfunction\s+([A-Za-z_]\w*)\s*\(([^)\n]*)\)/g;
@@ -169,37 +169,37 @@ function scanSymbols(text) {
       label: m[1],
       kind: 'function',
       detail: `function ${m[1]}(${m[2].trim()})`,
-      documentation: m[2].trim() ? `Parametreler: ${m[2].trim()}` : 'Parametresiz fonksiyon.',
+      documentation: m[2].trim() ? `Parameters: ${m[2].trim()}` : 'Function with no parameters.',
     });
   }
 
   const paramsRe = /\bfunction(?:\s+[A-Za-z_]\w*)?\s*\(([^)\n]*)\)/g;
   while ((m = paramsRe.exec(text)) !== null) {
     for (const name of splitParams(m[1])) {
-      addSymbol(map, { label: name, kind: 'variable', detail: 'parametre' });
+      addSymbol(map, { label: name, kind: 'variable', detail: 'parameter' });
     }
   }
 
   const forInRe = /\bfor\s+([A-Za-z_]\w*)(?:\s*,\s*([A-Za-z_]\w*))?\s+in\s+pairs\b/g;
   while ((m = forInRe.exec(text)) !== null) {
-    addSymbol(map, { label: m[1], kind: 'variable', detail: 'for-in anahtari' });
-    if (m[2]) addSymbol(map, { label: m[2], kind: 'variable', detail: 'for-in degeri' });
+    addSymbol(map, { label: m[1], kind: 'variable', detail: 'for-in key' });
+    if (m[2]) addSymbol(map, { label: m[2], kind: 'variable', detail: 'for-in value' });
   }
 
   const forCRe = /\bfor\s+([A-Za-z_]\w*)\s*=/g;
   while ((m = forCRe.exec(text)) !== null) {
-    addSymbol(map, { label: m[1], kind: 'variable', detail: 'for dongu degiskeni' });
+    addSymbol(map, { label: m[1], kind: 'variable', detail: 'for loop variable' });
   }
 
   const catchRe = /\bcatch\s+([A-Za-z_]\w*)/g;
   while ((m = catchRe.exec(text)) !== null) {
-    addSymbol(map, { label: m[1], kind: 'variable', detail: 'catch hata degiskeni' });
+    addSymbol(map, { label: m[1], kind: 'variable', detail: 'catch error variable' });
   }
 
   return Array.from(map.values());
 }
 
-/** `class { ... }` govdelerinin metnini (string'ler haric) cikarir. */
+/** Extracts the text of `class { ... }` bodies (excluding strings). */
 function classBodyText(text) {
   const chunks = [];
   const re = /\bclass\s*\{/g;

@@ -1,11 +1,11 @@
-//! `lull` AST → bytecode derleyicisi (Faz 3).
+//! `lull` AST → bytecode compiler (Phase 3).
 //!
-//! - Fonksiyonlar/closure'lar: yakalanan yerel değişkenler `MakeCell` ile
-//!   paylaşımlı hücreye sarılır; closure'lar `GetUpvalue`/`SetUpvalue` kullanır.
-//! - Sınıflar: alan başlatıcılar ve metotlar gizli fonksiyon prototipleri
-//!   olarak derlenir; `MakeClass` bunları çalışma zamanı sınıfına dönüştürür.
-//! - `temp` değişkenler yalnızca özel opcode'larla erişilir; closure tarafından
-//!   yakalanamaz.
+//! - Functions/closures: captured local variables are wrapped in a shared cell
+//!   via `MakeCell`; closures use `GetUpvalue`/`SetUpvalue`.
+//! - Classes: field initializers and methods are compiled as hidden function
+//!   prototypes; `MakeClass` turns them into a runtime class.
+//! - `temp` variables are accessed only through special opcodes; they cannot be
+//!   captured by closures.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -14,13 +14,13 @@ use crate::ast::*;
 use crate::bytecode::*;
 use crate::error::{ErrorKind, LullError};
 
-/// `temp` hedefine işaret eden erişim bilgisi.
+/// Access info pointing to the `temp` target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TempTarget {
     Local { slot: u16, tid: u32 },
 }
 
-/// Görünür bir yerel değişken (veya gizli local).
+/// A visible local variable (or hidden local).
 #[derive(Debug, Clone)]
 struct LocalVar {
     name: String,
@@ -35,15 +35,15 @@ struct LocalVar {
 #[derive(Debug, Default)]
 struct Scope {
     locals: Vec<LocalVar>,
-    /// Kapsam kapanınca geri yüklenecek önceki slot bayrakları (slot yeniden
-    /// kullanıldığında `val`/tip/hücre bilgisi sızmasın).
+    /// Previous slot flags to restore when the scope closes (so `val`/type/cell
+    /// info does not leak when a slot is reused).
     saved_flags: Vec<(u16, LocalFlag)>,
 }
 
-/// Global sembol bilgisi (tip kontrolü ve temp erişimi için).
+/// Global symbol info (for type checking and temp access).
 ///
-/// Prototipe özel sabit/temp_ref indeksi SAKLANMAZ: her kullanımda güncel
-/// fonksiyonun kendi sabit/temp_ref havuzunda üretilir.
+/// A prototype-specific constant/temp_ref index is NOT stored: it is produced in
+/// the current function's own constant/temp_ref pool on each use.
 #[derive(Debug, Clone)]
 struct GlobalSym {
     name: String,
@@ -53,13 +53,13 @@ struct GlobalSym {
     type_tag: Option<TypeTag>,
 }
 
-/// REPL oturumları arasında taşınan global sembol tablosu.
+/// Global symbol table carried between REPL sessions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReplGlobals {
     symbols: HashMap<String, GlobalSym>,
 }
 
-/// Kontrol bağlamı: döngü veya switch.
+/// Control context: loop or switch.
 #[derive(Debug)]
 struct Ctrl {
     is_loop: bool,
@@ -80,7 +80,7 @@ enum ConstKey {
     String(String),
 }
 
-/// Tek fonksiyonun derleme durumu.
+/// Compilation state of a single function.
 struct FnState {
     name: Arc<str>,
     code: Vec<OpCode>,
@@ -143,18 +143,18 @@ struct Compiler {
     source_name: Arc<str>,
     globals: HashMap<String, GlobalSym>,
     functions: Vec<FnState>,
-    /// REPL modunda üst düzey bildirimler kalıcı global ortama yazılır.
+    /// In REPL mode, top-level declarations are written to the persistent global environment.
     repl_globals: bool,
 }
 
-/// Ana program gövdesini derler.
+/// Compiles the main program body.
 pub fn compile(program: &Program, source_name: &str) -> Result<Arc<FunctionProto>, LullError> {
     compile_with_globals(program, source_name, false, HashMap::new()).map(|(p, _)| p)
 }
 
-/// REPL girişi için derler: son üst düzey ifade deyimi değerini döndürür,
-/// diğer durumlarda sonuç `nil` olur. Önceki eval'lerin global sembol
-/// tablosunu tohum olarak alır ve güncellenmiş tabloyu geri verir.
+/// Compiles for REPL input: returns the value of the last top-level expression
+/// statement, otherwise the result is `nil`. It seeds from the global symbol
+/// table of previous evals and returns the updated table.
 pub(crate) fn compile_repl(
     program: &Program,
     source_name: &str,
@@ -205,7 +205,7 @@ fn compile_with_globals(
         c.emit(OpCode::Return, 0, 0);
     }
     let source_name = c.source_name.clone();
-    let f = c.functions.pop().expect("ana fn");
+    let f = c.functions.pop().expect("main fn");
     let proto = Arc::new(finish_state(f, source_name, false, true));
     Ok((proto, ReplGlobals { symbols: c.globals }))
 }
@@ -241,7 +241,7 @@ fn finish_state(
 }
 
 // ----------------------------------------------------------------------
-// Yakalama (capture) ön-analizi
+// Capture pre-analysis
 // ----------------------------------------------------------------------
 
 fn scan_function_captures(
@@ -327,8 +327,8 @@ fn collect_declared_stmt(s: &Stmt, out: &mut HashSet<String>) {
     }
 }
 
-/// Kendi gövdemizdeki ifadeleri gezer; iç içe fonksiyon/sınıf gördüğünde
-/// içlerindeki TÜM tanımlayıcıları `out`'a ekler.
+/// Walks expressions in our own body; when it sees a nested function/class,
+/// adds ALL identifiers inside them to `out`.
 fn collect_nested_refs_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
     for s in stmts {
         collect_nested_refs_stmt(s, out);
@@ -518,7 +518,7 @@ fn collect_nested_refs_expr(e: &Expr, out: &mut HashSet<String>) {
     }
 }
 
-/// Bir ifade/stmt içindeki tüm tanımlayıcıları (iç içe fonksiyonlar dahil) toplar.
+/// Collects all identifiers in an expression/stmt (including nested functions).
 fn collect_all_refs_expr(e: &Expr, out: &mut HashSet<String>) {
     match &e.kind {
         ExprKind::Ident(name) => {
@@ -724,11 +724,11 @@ fn collect_all_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
 
 impl Compiler {
     fn cur(&self) -> &FnState {
-        self.functions.last().expect("en az bir fonksiyon olmali")
+        self.functions.last().expect("at least one function must exist")
     }
 
     fn cur_mut(&mut self) -> &mut FnState {
-        self.functions.last_mut().expect("en az bir fonksiyon olmali")
+        self.functions.last_mut().expect("at least one function must exist")
     }
 
     fn depth(&self) -> usize {
@@ -757,7 +757,7 @@ impl Compiler {
         self.emit(op, l, c)
     }
 
-    /// Mevcut yerel slot değerini yerinde hücreye sarar
+    /// Wraps the current local slot value in a cell in place
     /// (`GetLocal`; `MakeCell`; `SetLocal`).
     fn emit_cell_wrap_slot(&mut self, slot: u16, line: u32, col: u32) {
         self.emit(OpCode::GetLocal(slot), line, col);
@@ -778,7 +778,7 @@ impl Compiler {
             | OpCode::JumpIfNotNil(t)
             | OpCode::IterNext(t)
             | OpCode::PushTry(t) => *t = target as u32,
-            other => panic!("patch_jump: jump opcode degil: {:?}", other),
+            other => panic!("patch_jump: not a jump opcode: {:?}", other),
         }
     }
 
@@ -824,7 +824,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Kapsam / local yardımcıları
+    // Scope / local helpers
     // ------------------------------------------------------------------
 
     fn open_scope(&mut self) {
@@ -871,7 +871,7 @@ impl Compiler {
             f.local_flags.resize(slot as usize + 1, LocalFlag::default());
         }
         let prev_flag = f.local_flags[slot as usize];
-        let scope = f.scopes.last_mut().expect("en az bir kapsam olmali");
+        let scope = f.scopes.last_mut().expect("at least one scope must exist");
         scope.saved_flags.push((slot, prev_flag));
         let is_cell = f.captured.contains(name);
         f.local_flags[slot as usize] = LocalFlag {
@@ -884,7 +884,7 @@ impl Compiler {
         }
         f.scopes
             .last_mut()
-            .expect("en az bir kapsam olmali")
+            .expect("at least one scope must exist")
             .locals
             .push(LocalVar {
                 name: name.to_string(),
@@ -920,9 +920,9 @@ impl Compiler {
         None
     }
 
-    /// Güncel fonksiyonun (indeksi `self.functions.len()-1`) upvalue listesine
-    /// `name` için giriş ekler; kapsayan fonksiyonlarda gerekirse zincirleme
-    /// upvalue oluşturur. Bulunamazsa `None`.
+    /// Adds an entry for `name` to the current function's (index `self.functions.len()-1`)
+    /// upvalue list; if needed, creates chained upvalues in enclosing functions.
+    /// Returns `None` if not found.
     fn resolve_upvalue(&mut self, name: &str) -> Option<u16> {
         self.resolve_upvalue_in(self.functions.len() - 1, name)
     }
@@ -941,10 +941,10 @@ impl Compiler {
         let parent_idx = fn_idx - 1;
         if let Some(lv) = Self::lookup_local_in(&self.functions[parent_idx], name) {
             if lv.is_temp {
-                // temp değişkenler closure tarafından yakalanamaz.
+                // temp variables cannot be captured by closures.
                 return None;
             }
-            // Parent local'in hücre olması gerekir (ön-analiz garanti eder).
+            // The parent local must be a cell (the pre-analysis guarantees this).
             self.functions[parent_idx].captured.insert(name.to_string());
             let desc = UpvalueDesc {
                 source: UpvalueSource::ParentLocal(lv.slot),
@@ -971,13 +971,13 @@ impl Compiler {
         None
     }
 
-    /// `temp` yerel bildirimini reddeder: closure tarafından yakalanan isim.
+    /// Rejects a `temp` local declaration whose name is captured by a closure.
     fn reject_captured_temp(&self, name: &str, line: u32, col: u32) -> Result<(), LullError> {
         if self.cur().captured.contains(name) {
             return Err(LullError::at(
                 ErrorKind::RuntimeError,
                 format!(
-                    "temp '{}' degiskeni closure tarafindan yakalanamaz",
+                    "temp '{}' variable cannot be captured by a closure",
                     name
                 ),
                 line,
@@ -988,7 +988,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Statement derleme
+    // Statement compilation
     // ------------------------------------------------------------------
 
     fn compile_items(&mut self, items: &[Stmt]) -> Result<(), LullError> {
@@ -1093,13 +1093,13 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Fonksiyon derleme
+    // Function compilation
     // ------------------------------------------------------------------
 
     fn compile_fn_decl(&mut self, decl: &FnDecl, line: u32, col: u32) -> Result<(), LullError> {
         let is_global = (decl.visibility.is_public() || self.repl_globals) && self.depth() == 1;
         if is_global {
-            // Public/global fonksiyon: global ortama bağlanır ve dışa aktarılır.
+            // Public/global function: bound to the global environment and exported.
             let closure_const = self.compile_function_proto(
                 &decl.name,
                 &decl.params,
@@ -1137,8 +1137,8 @@ impl Compiler {
             return Ok(());
         }
 
-        // Yerel fonksiyon: önce slot (gerekirse hücre) hazırlanır, sonra gövde
-        // derlenir (özyineleme için isim görünür olmalı).
+        // Local function: the slot (a cell if needed) is prepared first, then the
+        // body is compiled (the name must be visible for recursion).
         let captured = self.cur().captured.contains(&decl.name);
         let slot;
         if captured {
@@ -1171,8 +1171,8 @@ impl Compiler {
         Ok(())
     }
 
-    /// Bir fonksiyon/metot/alan başlatıcı prototipi derler ve güncel fonksiyonun
-    /// sabit havuzuna `Constant::Function` olarak ekleyip indeksini döndürür.
+    /// Compiles a function/method/field-initializer prototype and adds it to the
+    /// current function's constant pool as `Constant::Function`, returning its index.
     #[allow(clippy::too_many_arguments)]
     fn compile_function_proto(
         &mut self,
@@ -1184,8 +1184,8 @@ impl Compiler {
         owner_class: Option<Arc<str>>,
     ) -> Result<u32, LullError> {
         let captured = scan_function_captures(params, body, is_method);
-        // Parametre adları yakalananlardan çıkarılmaz: gövde kendi parametresini
-        // yerel olarak çözer; ön-analiz yalnızca dış local'ler için önemlidir.
+        // Parameter names are not removed from the captured set: the body resolves
+        // its own parameters as locals; the pre-analysis only matters for outer locals.
         let mut state = FnState::new(Arc::from(name), captured);
         state.is_method = is_method;
         let mut arity = 0u8;
@@ -1199,7 +1199,7 @@ impl Compiler {
             }
             arity = arity.saturating_add(1);
         }
-        // Parametre adlarını prototipte sakla (disasm / ileride debug için).
+        // Store parameter names in the prototype (for disasm / future debugging).
         let mut param_names = Vec::with_capacity(params.len());
         for p in params {
             param_names.push(Arc::from(p.name.as_str()));
@@ -1211,7 +1211,7 @@ impl Compiler {
 
         self.functions.push(state);
         let result = self.compile_function_body(params, return_type, body, is_method);
-        let state = self.functions.pop().expect("fonksiyon durumu");
+        let state = self.functions.pop().expect("function state");
         result?;
 
         let mut proto = finish_state(state, self.source_name.clone(), is_method, false);
@@ -1228,7 +1228,7 @@ impl Compiler {
         body: &Block,
         is_method: bool,
     ) -> Result<(), LullError> {
-        // Slot 0: metotlarda `self`.
+        // Slot 0: `self` in methods.
         if is_method {
             self.declare_local("self", true, false, None, None);
         }
@@ -1236,8 +1236,8 @@ impl Compiler {
         for p in params {
             self.declare_local(&p.name, false, false, None, p.ty);
         }
-        // Yakalanan parametreler (ve metotlarda `self`) gövde çalışmadan önce
-        // hücreye sarılır; closure'lar bu hücreyi paylaşır.
+        // Captured parameters (and `self` in methods) are wrapped in a cell before
+        // the body runs; closures share this cell.
         if is_method && self.cur().captured.contains("self") {
             self.emit_cell_wrap_slot(0, 0, 0);
         }
@@ -1247,7 +1247,7 @@ impl Compiler {
                 self.emit_cell_wrap_slot(slot, 0, 0);
             }
         }
-        // Varsayılan parametre prologu: argüman eksik/nil ise değerlendir.
+        // Default parameter prologue: evaluate if the argument is missing/nil.
         for (i, p) in params.iter().enumerate() {
             if let Some(default) = &p.default {
                 let slot = first_param_slot + i as u16;
@@ -1267,7 +1267,7 @@ impl Compiler {
                 self.patch_jump(j_end, end_ip);
             }
         }
-        // Tipli parametre kontrolleri.
+        // Typed parameter checks.
         for (i, p) in params.iter().enumerate() {
             if let Some(tag) = p.ty {
                 let slot = first_param_slot + i as u16;
@@ -1280,9 +1280,9 @@ impl Compiler {
                 self.emit(OpCode::Pop, line, col);
             }
         }
-        // Gövde.
+        // Body.
         self.compile_items(body)?;
-        // Örtük dönüş.
+        // Implicit return.
         let (line, col) = {
             let f = self.cur();
             (f.cur_line, f.cur_col)
@@ -1294,7 +1294,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Değişken bildirimi
+    // Variable declaration
     // ------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
@@ -1367,7 +1367,7 @@ impl Compiler {
                     is_val,
                 });
                 let tid = self.add_temp_ref(TempRef::FrameTemp(
-                    u16::try_from(info_idx).expect("temp sayisi u16 sinirini asti"),
+                    u16::try_from(info_idx).expect("temp count exceeded the u16 limit"),
                 ));
                 self.emit(OpCode::InitTemp(info_idx as u32), line, col);
                 Some(TempTarget::Local { slot, tid })
@@ -1377,7 +1377,7 @@ impl Compiler {
             if let Some(t) = ty {
                 self.emit(OpCode::CheckType(t), line, col);
             }
-            // Yakalanan local ise değeri hücreye sar.
+            // If the local is captured, wrap its value in a cell.
             let is_cell = self.cur().captured.contains(name);
             if is_cell {
                 self.emit(OpCode::MakeCell, line, col);
@@ -1388,7 +1388,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Atama / güncelleme
+    // Assignment / update
     // ------------------------------------------------------------------
 
     fn compile_ident_get(&mut self, name: &str, line: u32, col: u32) -> Result<(), LullError> {
@@ -1397,7 +1397,7 @@ impl Compiler {
                 if let Some(TempTarget::Local { tid, .. }) = lv.temp_target {
                     self.emit(OpCode::GetTemp(tid), line, col);
                 } else {
-                    unreachable!("yerel temp hedefi olmali");
+                    unreachable!("must be a local temp target");
                 }
             } else {
                 self.emit(OpCode::GetLocal(lv.slot), line, col);
@@ -1423,7 +1423,7 @@ impl Compiler {
         Ok(())
     }
 
-    /// Stack'teki değeri (gerekirse tip kontrolüyle) hedefe yazar ve tüketir.
+    /// Writes the value on the stack to the target (with a type check if needed) and consumes it.
     fn compile_ident_set(
         &mut self,
         name: &str,
@@ -1438,7 +1438,7 @@ impl Compiler {
                     }
                     self.emit(OpCode::SetTemp(tid), line, col);
                 } else {
-                    unreachable!("yerel temp hedefi olmali");
+                    unreachable!("must be a local temp target");
                 }
             } else {
                 if lv.is_val {
@@ -1553,7 +1553,7 @@ impl Compiler {
                 self.compile_index_assign(object, key, op, value, line, col)
             }
             _ => Err(LullError::syntax(
-                "Gecersiz atama hedefi",
+                "Invalid assignment target",
                 target.line,
                 target.col,
             )),
@@ -1593,7 +1593,7 @@ impl Compiler {
                 self.compile_index_assign(object, key, AssignOp::Add, &one, line, col)
             }
             _ => Err(LullError::syntax(
-                "Gecersiz atama hedefi",
+                "Invalid assignment target",
                 target.line,
                 target.col,
             )),
@@ -1636,7 +1636,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // İfade derleme
+    // Expression compilation
     // ------------------------------------------------------------------
 
     fn compile_expr(&mut self, expr: &Expr) -> Result<(), LullError> {
@@ -1738,7 +1738,7 @@ impl Compiler {
                 if args.len() > u16::MAX as usize {
                     return Err(LullError::at(
                         ErrorKind::SyntaxError,
-                        "cok fazla arguman",
+                        "too many arguments",
                         expr.line,
                         expr.col,
                     ));
@@ -1787,7 +1787,7 @@ impl Compiler {
                     init,
                 } => {
                     let is_public = visibility.is_public();
-                    // Alan başlatıcı: `self` slot 0'da olan gizli metot.
+                    // Field initializer: a hidden method with `self` in slot 0.
                     let body = vec![Stmt::new(
                         StmtKind::Return(Some(init.clone())),
                         init.line,
@@ -1833,7 +1833,7 @@ impl Compiler {
             }
         }
 
-        // Closure'ları yığına koy: önce alanlar, sonra metotlar.
+        // Push the closures onto the stack: fields first, then methods.
         for cidx in &field_closures {
             self.set_pos(line, col);
             self.emit_here(OpCode::MakeClosure(*cidx));
@@ -1913,7 +1913,7 @@ impl Compiler {
             _ => {
                 return Err(LullError::at(
                     ErrorKind::TempError,
-                    format!("temp.{} hedefi bir degisken adi olmalidir", helper),
+                    format!("temp.{} target must be a variable name", helper),
                     target.line,
                     target.col,
                 ));
@@ -1925,14 +1925,14 @@ impl Compiler {
                 _ => {
                     return Err(LullError::at(
                         ErrorKind::TempError,
-                        format!("temp.{} hedefi '{}' bir temp degisken degil", helper, name),
+                        format!("temp.{} target '{}' is not a temp variable", helper, name),
                         target.line,
                         target.col,
                     ));
                 }
             },
             None => {
-                // Upvalue olarak temp yakalanamaz; global temp'e bak.
+                // A temp cannot be captured as an upvalue; check the global temp.
                 match self.globals.get(name).cloned() {
                     Some(g) if g.is_temp => {
                         let name_const = self.string_const(&g.name);
@@ -1941,7 +1941,7 @@ impl Compiler {
                     Some(_) => {
                         return Err(LullError::at(
                             ErrorKind::TempError,
-                            format!("temp.{} hedefi '{}' bir temp degisken degil", helper, name),
+                            format!("temp.{} target '{}' is not a temp variable", helper, name),
                             target.line,
                             target.col,
                         ));
@@ -1950,7 +1950,7 @@ impl Compiler {
                         return Err(LullError::at(
                             ErrorKind::TempError,
                             format!(
-                                "temp.{} hedefi '{}' kapsamda bildirilmemis bir temp degisken",
+                                "temp.{} target '{}' is not a temp variable declared in scope",
                                 helper, name
                             ),
                             target.line,
@@ -2001,14 +2001,14 @@ impl Compiler {
                 }
                 _ => Err(LullError::at(
                     ErrorKind::TempError,
-                    "temp kotasi '_' veya tam sayi literal olmalidir",
+                    "temp quota must be '_' or an integer literal",
                     e.line,
                     e.col,
                 )),
             },
             _ => Err(LullError::at(
                 ErrorKind::TempError,
-                "temp kotasi '_' veya tam sayi literal olmalidir",
+                "temp quota must be '_' or an integer literal",
                 e.line,
                 e.col,
             )),
@@ -2016,7 +2016,7 @@ impl Compiler {
     }
 
     // ------------------------------------------------------------------
-    // Akış: if / while / loop / repeat / for / switch / try
+    // Control flow: if / while / loop / repeat / for / switch / try
     // ------------------------------------------------------------------
 
     fn compile_if(
@@ -2268,7 +2268,7 @@ impl Compiler {
             ExprKind::Call { args, .. } if args.len() == 1 => &args[0],
             _ => {
                 return Err(LullError::syntax(
-                    "for-in yalnizca 'pairs(tablo)' formunu destekler",
+                    "for-in only supports the 'pairs(table)' form",
                     iterable.line,
                     iterable.col,
                 ));
@@ -2281,8 +2281,8 @@ impl Compiler {
         let value_slot = self.declare_local(value, false, false, None, None);
         let iter_next_ip = self.cur().code.len();
         let iter_next = self.emit_here(OpCode::IterNext(u32::MAX));
-        // IterNext başarılı dalda key/value'yu yığına iter; her tur taze hücre
-        // sararak kapanışların o turun değerini yakalamasını sağla.
+        // IterNext pushes key/value onto the stack on the success branch; wrap a fresh
+        // cell each iteration so closures capture that iteration's value.
         if self.cur().captured.contains(key) {
             self.emit_cell_wrap_slot(key_slot, line, col);
         }
@@ -2327,7 +2327,7 @@ impl Compiler {
     fn compile_break(&mut self, line: u32, col: u32) -> Result<(), LullError> {
         let Some(ctrl) = self.cur().ctrls.last() else {
             return Err(LullError::syntax(
-                "'break' yalnizca dongu veya switch icinde kullanilabilir",
+                "'break' can only be used inside a loop or switch",
                 line,
                 col,
             ));
@@ -2343,7 +2343,7 @@ impl Compiler {
     fn compile_continue(&mut self, line: u32, col: u32) -> Result<(), LullError> {
         let Some(pos) = self.cur().ctrls.iter().rposition(|c| c.is_loop) else {
             return Err(LullError::syntax(
-                "'continue' yalnizca dongu icinde kullanilabilir",
+                "'continue' can only be used inside a loop",
                 line,
                 col,
             ));
@@ -2477,7 +2477,7 @@ impl Compiler {
             CaseTest::Eq(e) => {
                 let Some(s) = subject_slot else {
                     return Err(LullError::syntax(
-                        "Kosul modundaki switch'te 'case' tam ifade olmalidir",
+                        "'case' in a condition-mode switch must be a full expression",
                         line,
                         col,
                     ));
@@ -2489,7 +2489,7 @@ impl Compiler {
             CaseTest::Rel(op, e) => {
                 let Some(s) = subject_slot else {
                     return Err(LullError::syntax(
-                        "Kosul modundaki switch'te 'case' tam ifade olmalidir",
+                        "'case' in a condition-mode switch must be a full expression",
                         line,
                         col,
                     ));

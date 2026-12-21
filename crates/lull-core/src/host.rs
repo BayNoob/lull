@@ -1,35 +1,35 @@
-//! `Host` trait'i: `lull-core`'un dış dünyayla tek temas noktası.
+//! The `Host` trait: the single point of contact between `lull-core` and the outside world.
 //!
-//! `lull-core` doğrudan stdio, dosya sistemi, saat veya OS sleep çağrısı
-//! yapmaz; tüm dış etkileşim bu trait üzerinden sağlanır.
+//! `lull-core` never calls stdio, the file system, the clock, or OS sleep directly;
+//! all external interaction goes through this trait.
 
-/// Dış dünya köprüsü. `Send + Sync + 'static` olduğundan `Arc<dyn Host>`
-/// üzerinden thread'ler arasında paylaşılabilir (Faz 3 `task`).
+/// Bridge to the outside world. Because it is `Send + Sync + 'static`, it can be
+/// shared across threads via `Arc<dyn Host>` (Phase 3 `task`).
 pub trait Host: Send + Sync + 'static {
-    /// Tek satır metin yazar (`print`).
+    /// Writes a single line of text (`print`).
     fn print(&self, text: &str);
 
-    /// Kullanıcıdan bir satır okur (`input`).
+    /// Reads one line from the user (`input`).
     fn input(&self, prompt: &str) -> Result<String, String>;
 
-    /// `from` dosyasından bakıldığında `target` modülünün çözümlenmiş yolunu döndürür.
+    /// Returns the resolved path of the `target` module when looked up from the `from` file.
     fn resolve_module(&self, from: Option<&str>, target: &str) -> Result<String, String>;
 
-    /// Çözümlenmiş modülün kaynak metnini okur.
+    /// Reads the source text of a resolved module.
     fn load_module(&self, resolved: &str) -> Result<String, String>;
 
-    /// Monotonik saat (saniye).
+    /// Monotonic clock (seconds).
     fn clock_secs(&self) -> f64;
 
-    /// Unix zaman damgası (saniye).
+    /// Unix timestamp (seconds).
     fn unix_secs(&self) -> f64;
 
-    /// Biçimlendirilmiş tarih/saat (varsayılan UTC `YYYY-MM-DD HH:mm:ss`).
+    /// Formatted date/time (default UTC `YYYY-MM-DD HH:mm:ss`).
     fn format_date(&self, fmt: Option<&str>) -> String;
 
-    /// Saniye cinsinden uyku.
+    /// Sleep for a number of seconds.
     fn sleep_secs(&self, secs: f64);
 
-    /// Mikrosaniye cinsinden uyku (`loop(mikrosaniye)`).
+    /// Sleep for a number of microseconds (`loop(microseconds)`).
     fn sleep_micros(&self, micros: u64);
 }

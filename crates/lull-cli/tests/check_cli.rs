@@ -1,4 +1,4 @@
-//! `lull check` CLI entegrasyon testleri.
+//! `lull check` CLI integration tests.
 
 use std::fs;
 use std::io::Write;
@@ -14,10 +14,10 @@ fn run(args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
         .output()
-        .expect("lull binari calistirilamadi")
+        .expect("failed to run the lull binary")
 }
 
-/// `lull repl`'e stdin üzerinden kaynak besler.
+/// Feeds source to `lull repl` over stdin.
 fn run_repl(input: &str) -> Output {
     let mut child = Command::new(BIN)
         .arg("repl")
@@ -25,22 +25,22 @@ fn run_repl(input: &str) -> Output {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("lull repl baslatilamadi");
+        .expect("failed to start lull repl");
     child
         .stdin
         .as_mut()
         .expect("stdin")
         .write_all(input.as_bytes())
-        .expect("repl girdisi yazilamadi");
-    child.wait_with_output().expect("repl cikti okunamadi")
+        .expect("failed to write repl input");
+    child.wait_with_output().expect("failed to read repl output")
 }
 
-/// Test icin gecici `.lull` dosyasi yazar ve yolunu dondurur.
+/// Writes a temporary `.lull` file for a test and returns its path.
 fn write_temp_file(tag: &str, content: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
     let mut path = std::env::temp_dir();
     path.push(format!("lull_cli_check_{}_{}_{}.lull", std::process::id(), tag, n));
-    fs::write(&path, content).expect("gecici dosya yazilamadi");
+    fs::write(&path, content).expect("failed to write temporary file");
     path
 }
 
@@ -67,21 +67,21 @@ fn check_valid_file_exit_zero_and_ok() {
     let expected = format!("OK {}", f.display());
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out).trim(), expected, "stdout: {:?}", stdout(&out));
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
     cleanup(&f);
 }
 
 #[test]
 fn check_valid_file_with_temp_and_class_exit_zero() {
     let src = r#"
-temp(2, 1) var anahtar: String = "ABC"
-print(temp.left(anahtar).read)
+temp(2, 1) var key: String = "ABC"
+print(temp.left(key).read)
 public val C = class {
-    public var ad: String = "x"
-    public function oku(): String { return self.ad }
+    public var name: String = "x"
+    public function read(): String { return self.name }
 }
 switch 3 {
-    case > 2 { print("buyuk") }
+    case > 2 { print("big") }
     default { }
 }
 "#;
@@ -94,13 +94,13 @@ switch 3 {
 
 #[test]
 fn check_dot_number_key_is_syntax_error_exit_one() {
-    let f = write_temp_file("dotnum", "var veri = [\"a\"]\nvar x = veri.0\n");
+    let f = write_temp_file("dotnum", "var data = [\"a\"]\nvar x = data.0\n");
     let out = run(&["check", f.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
     let err = stderr(&out);
     assert!(err.contains("SyntaxError"), "stderr: {}", err);
-    assert!(err.contains("(2:"), "satir bilgisi olmali: {}", err);
-    assert!(stdout(&out).is_empty(), "hata halinde stdout bos olmali");
+    assert!(err.contains("(2:"), "line information should be present: {}", err);
+    assert!(stdout(&out).is_empty(), "stdout should be empty on error");
     cleanup(&f);
 }
 
@@ -111,13 +111,13 @@ fn check_temp_left_on_non_temp_is_temp_error_exit_one() {
     assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
     let err = stderr(&out);
     assert!(err.starts_with("TempError: "), "stderr: {}", err);
-    assert!(err.contains("(2:"), "satir bilgisi olmali: {}", err);
+    assert!(err.contains("(2:"), "line information should be present: {}", err);
     cleanup(&f);
 }
 
 #[test]
 fn check_unterminated_string_is_syntax_error_exit_one() {
-    let f = write_temp_file("lexerr", "var s = \"kapanmadi\n");
+    let f = write_temp_file("lexerr", "var s = \"unterminated\n");
     let out = run(&["check", f.to_str().unwrap()]);
     assert_eq!(code(&out), 1);
     assert!(stderr(&out).contains("SyntaxError"));
@@ -127,7 +127,7 @@ fn check_unterminated_string_is_syntax_error_exit_one() {
 #[test]
 fn check_nonexistent_file_exit_one() {
     let mut path = std::env::temp_dir();
-    path.push(format!("lull_cli_yok_{}.lull", std::process::id()));
+    path.push(format!("lull_cli_missing_{}.lull", std::process::id()));
     let _ = fs::remove_file(&path);
     let out = run(&["check", path.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stderr: {}", stderr(&out));
@@ -138,7 +138,7 @@ fn check_nonexistent_file_exit_one() {
 fn no_args_prints_usage_exit_two() {
     let out = run(&[]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
     assert!(stdout(&out).is_empty());
 }
 
@@ -146,30 +146,30 @@ fn no_args_prints_usage_exit_two() {
 fn check_without_file_prints_usage_exit_two() {
     let out = run(&["check"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
 }
 
 #[test]
 fn check_with_extra_args_prints_usage_exit_two() {
     let f = write_temp_file("extra", "var x = 1\n");
-    let out = run(&["check", f.to_str().unwrap(), "fazla"]);
+    let out = run(&["check", f.to_str().unwrap(), "extra"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"));
+    assert!(stderr(&out).contains("Usage"));
     cleanup(&f);
 }
 
 #[test]
 fn unknown_command_exit_two() {
-    let out = run(&["bilinmeyen"]);
+    let out = run(&["unknown"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
 }
 
 #[test]
 fn repl_with_extra_args_prints_usage_exit_two() {
-    let out = run(&["repl", "birsey.lull"]);
+    let out = run(&["repl", "something.lull"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
     assert!(stdout(&out).is_empty(), "stdout: {}", stdout(&out));
 }
 
@@ -186,33 +186,33 @@ fn run_valid_file_prints_and_exit_zero() {
     let out = run(&["run", f.to_str().unwrap()]);
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out), "x=3\na 1 true\n");
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
     cleanup(&f);
 }
 
 #[test]
 fn run_shorthand_single_lull_file_matches_run() {
-    let f = write_temp_file("run_short", "print(\"kisa\")\n");
+    let f = write_temp_file("run_short", "print(\"short\")\n");
     let path = f.to_str().unwrap();
     let short = run(&[path]);
     let explicit = run(&["run", path]);
     assert_eq!(code(&short), 0, "stderr: {}", stderr(&short));
-    assert_eq!(stdout(&short), "kisa\n");
+    assert_eq!(stdout(&short), "short\n");
     assert_eq!(stdout(&short), stdout(&explicit));
-    assert!(stderr(&short).is_empty(), "stderr bos olmali: {}", stderr(&short));
+    assert!(stderr(&short).is_empty(), "stderr should be empty: {}", stderr(&short));
     cleanup(&f);
 }
 
 #[test]
 fn run_shorthand_does_not_swallow_non_lull_unknown_command() {
-    let out = run(&["bilinmeyen"]);
+    let out = run(&["unknown"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("bilinmeyen"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("unknown"), "stderr: {}", stderr(&out));
 }
 
 #[test]
 fn run_syntax_error_exit_one() {
-    let f = write_temp_file("run_syntax", "var x = veri.0\n");
+    let f = write_temp_file("run_syntax", "var x = data.0\n");
     let out = run(&["run", f.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
     assert!(stderr(&out).contains("SyntaxError"), "stderr: {}", stderr(&out));
@@ -221,13 +221,13 @@ fn run_syntax_error_exit_one() {
 
 #[test]
 fn run_runtime_error_exit_one() {
-    let f = write_temp_file("run_rt", "print(\"once\")\nerror(\"patladi\")\n");
+    let f = write_temp_file("run_rt", "print(\"before\")\nerror(\"boom\")\n");
     let out = run(&["run", f.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
-    assert!(stdout(&out).contains("once"), "stdout: {}", stdout(&out));
+    assert!(stdout(&out).contains("before"), "stdout: {}", stdout(&out));
     let err = stderr(&out);
     assert!(err.contains("RuntimeError"), "stderr: {}", err);
-    assert!(err.contains("patladi"), "stderr: {}", err);
+    assert!(err.contains("boom"), "stderr: {}", err);
     cleanup(&f);
 }
 
@@ -235,28 +235,28 @@ fn run_runtime_error_exit_one() {
 fn run_imports_relative_module_from_caller_dir() {
     let dir = std::env::temp_dir().join(format!("lull_cli_mod_{}", std::process::id()));
     let _ = fs::create_dir_all(&dir);
-    let util = dir.join("yardimci.lull");
+    let util = dir.join("helper.lull");
     fs::write(
         &util,
-        "private var k = 3\npublic function ucKat(x: Number): Number { return x * k }\n",
+        "private var k = 3\npublic function triple(x: Number): Number { return x * k }\n",
     )
     .unwrap();
-    let main = dir.join("ana.lull");
+    let main = dir.join("main.lull");
     fs::write(
         &main,
-        "var u = import(\"yardimci\")\nprint(\"sonuc=\" + toString(u.ucKat(7)))\n",
+        "var u = import(\"helper\")\nprint(\"result=\" + toString(u.triple(7)))\n",
     )
     .unwrap();
     let out = run(&["run", main.to_str().unwrap()]);
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
-    assert_eq!(stdout(&out), "sonuc=21\n");
+    assert_eq!(stdout(&out), "result=21\n");
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn run_nonexistent_file_exit_one() {
     let mut path = std::env::temp_dir();
-    path.push(format!("lull_cli_run_yok_{}.lull", std::process::id()));
+    path.push(format!("lull_cli_run_missing_{}.lull", std::process::id()));
     let _ = fs::remove_file(&path);
     let out = run(&["run", path.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stderr: {}", stderr(&out));
@@ -267,12 +267,12 @@ fn run_nonexistent_file_exit_one() {
 fn run_without_file_or_extra_args_exit_two() {
     let out = run(&["run"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
 
     let f = write_temp_file("run_extra", "var x = 1\n");
-    let out = run(&["run", f.to_str().unwrap(), "fazla"]);
+    let out = run(&["run", f.to_str().unwrap(), "extra"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"));
+    assert!(stderr(&out).contains("Usage"));
     cleanup(&f);
 }
 
@@ -287,15 +287,15 @@ fn run_examples_main_end_to_end() {
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let text = stdout(&out);
     for expected in [
-        "Toplam: 7",
-        "Iki kat: 10",
-        "BayNoob (75) -> yasiyor",
-        "msg=kanal-ok",
-        "Tamamlandi\t\"lull\"\\v0.1",
+        "Sum: 7",
+        "Double: 10",
+        "BayNoob (75) -> alive",
+        "msg=channel-ok",
+        "Done\t\"lull\"\\v0.1",
     ] {
-        assert!(text.contains(expected), "beklenen satir yok: {:?}\nstdout:\n{}", expected, text);
+        assert!(text.contains(expected), "expected line missing: {:?}\nstdout:\n{}", expected, text);
     }
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
 }
 
 // ----------------------------------------------------------------------
@@ -304,17 +304,17 @@ fn run_examples_main_end_to_end() {
 
 #[test]
 fn repl_evaluates_expressions_and_persists_globals() {
-    let out = run_repl("var x = 40\nx + 2\nprint(\"selam\")\n");
+    let out = run_repl("var x = 40\nx + 2\nprint(\"hello\")\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let text = stdout(&out);
     assert!(text.lines().any(|l| l.trim() == "42"), "stdout: {:?}", text);
-    assert!(text.lines().any(|l| l.trim() == "selam"), "stdout: {:?}", text);
+    assert!(text.lines().any(|l| l.trim() == "hello"), "stdout: {:?}", text);
     assert!(stderr(&out).is_empty(), "stderr: {}", stderr(&out));
 }
 
 #[test]
 fn repl_multiline_block_and_function() {
-    let out = run_repl("function kare(n) {\n  return n * n\n}\nkare(7)\n");
+    let out = run_repl("function square(n) {\n  return n * n\n}\nsquare(7)\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let text = stdout(&out);
     assert!(text.lines().any(|l| l.trim() == "49"), "stdout: {:?}", text);
@@ -323,7 +323,7 @@ fn repl_multiline_block_and_function() {
 
 #[test]
 fn repl_multiline_block_comment() {
-    let out = run_repl("#[[\n cok satirli yorum\n]]\nvar y = 5\ny\n");
+    let out = run_repl("#[[\n multi-line comment\n]]\nvar y = 5\ny\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let text = stdout(&out);
     assert!(text.lines().any(|l| l.trim() == "5"), "stdout: {:?}", text);
@@ -332,7 +332,7 @@ fn repl_multiline_block_comment() {
 
 #[test]
 fn repl_errors_do_not_end_session() {
-    let out = run_repl("var a = 1\nvar b = veri.0\na + 2\nerror(\"patla\")\na + 3\n");
+    let out = run_repl("var a = 1\nvar b = data.0\na + 2\nerror(\"explode\")\na + 3\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
     let text = stdout(&out);
     assert!(text.lines().any(|l| l.trim() == "3"), "stdout: {:?}", text);
@@ -344,13 +344,13 @@ fn repl_errors_do_not_end_session() {
 
 #[test]
 fn repl_exit_and_quit_end_session() {
-    let out = run_repl("var x = 1\nexit\nprint(\"gelmemeli\")\n");
+    let out = run_repl("var x = 1\nexit\nprint(\"must-not-print\")\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
-    assert!(!stdout(&out).contains("gelmemeli"), "stdout: {:?}", stdout(&out));
+    assert!(!stdout(&out).contains("must-not-print"), "stdout: {:?}", stdout(&out));
 
-    let out = run_repl("quit\nprint(\"gelmemeli\")\n");
+    let out = run_repl("quit\nprint(\"must-not-print\")\n");
     assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
-    assert!(!stdout(&out).contains("gelmemeli"), "stdout: {:?}", stdout(&out));
+    assert!(!stdout(&out).contains("must-not-print"), "stdout: {:?}", stdout(&out));
 }
 
 #[test]
@@ -377,27 +377,27 @@ fn disasm_valid_file_exit_zero_with_opcodes_and_positions() {
     assert!(text.contains("CONST"), "stdout: {}", text);
     assert!(text.contains("ADD"), "stdout: {}", text);
     assert!(text.contains("CALL"), "stdout: {}", text);
-    // Her opcode satırı sıralı 4 haneli indeks ve satır:sütun içerir.
+    // Every opcode line starts with a sequential 4-digit index and contains line:column.
     let mut body = text.lines();
     assert!(
         body.next().unwrap_or("").starts_with("=="),
-        "ilk satir baslik olmali: {:?}",
+        "first line should be a header: {:?}",
         text.lines().next()
     );
     for (i, line) in body.enumerate() {
         assert!(
             line.starts_with(&format!("{:04}  ", i)),
-            "satir {} indeksle baslamali: {:?}",
+            "line {} should start with its index: {:?}",
             i,
             line
         );
-        // Örtük program sonu (Nil; Return) konumsuzdur; diğer tüm satırlarda
-        // kaynak satır:sütun bilgisi bulunur.
+        // The implicit program epilogue (Nil; Return) carries no position; all
+        // other lines include source line:column information.
         let has_pos = line.contains("; 1:") || line.contains("; 2:");
         let implicit_epilogue = line.contains("NIL") || line.contains("RETURN");
-        assert!(has_pos || implicit_epilogue, "konum eksik: {:?}", line);
+        assert!(has_pos || implicit_epilogue, "missing position: {:?}", line);
     }
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
     cleanup(&f);
 }
 
@@ -418,27 +418,27 @@ fn disasm_jump_targets_printed_in_valid_range() {
             .nth(1)
             .and_then(|s| s.trim().split_whitespace().next())
             .and_then(|s| s.parse::<usize>().ok());
-        let target = target.unwrap_or_else(|| panic!("atlama hedefi okunamadi: {:?}", line));
-        assert!(target <= op_count, "hedef {} > opcode sayisi {}: {:?}", target, op_count, line);
+        let target = target.unwrap_or_else(|| panic!("could not parse jump target: {:?}", line));
+        assert!(target <= op_count, "target {} > opcode count {}: {:?}", target, op_count, line);
     }
     cleanup(&f);
 }
 
 #[test]
 fn disasm_invalid_syntax_exit_one() {
-    let f = write_temp_file("disasm_bad", "var x = veri.0\n");
+    let f = write_temp_file("disasm_bad", "var x = data.0\n");
     let out = run(&["disasm", f.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
     let err = stderr(&out);
     assert!(err.contains("SyntaxError"), "stderr: {}", err);
-    assert!(stdout(&out).is_empty(), "hata halinde stdout bos olmali");
+    assert!(stdout(&out).is_empty(), "stdout should be empty on error");
     cleanup(&f);
 }
 
 #[test]
 fn disasm_nonexistent_file_exit_one() {
     let mut path = std::env::temp_dir();
-    path.push(format!("lull_cli_disasm_yok_{}.lull", std::process::id()));
+    path.push(format!("lull_cli_disasm_missing_{}.lull", std::process::id()));
     let _ = fs::remove_file(&path);
     let out = run(&["disasm", path.to_str().unwrap()]);
     assert_eq!(code(&out), 1, "stderr: {}", stderr(&out));
@@ -450,12 +450,12 @@ fn disasm_nonexistent_file_exit_one() {
 fn disasm_without_file_or_extra_args_exit_two() {
     let out = run(&["disasm"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
 
     let f = write_temp_file("disasm_extra", "var x = 1\n");
-    let out = run(&["disasm", f.to_str().unwrap(), "fazla"]);
+    let out = run(&["disasm", f.to_str().unwrap(), "extra"]);
     assert_eq!(code(&out), 2);
-    assert!(stderr(&out).contains("Kullanim"), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
     cleanup(&f);
 }
 
@@ -470,8 +470,8 @@ fn disasm_faz3_constructs_include_nested_function_protos() {
     let text = stdout(&out);
     assert!(text.contains("<main>"), "stdout: {}", text);
     assert!(text.contains("MAKE_CLOSURE"), "stdout: {}", text);
-    assert!(text.contains(":: f "), "nested proto basligi yok: {}", text);
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(text.contains(":: f "), "nested proto header missing: {}", text);
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
     cleanup(&f);
 }
 
@@ -488,7 +488,7 @@ fn disasm_examples_main_exit_zero() {
     assert!(text.contains("MAKE_CLASS"), "stdout: {}", text);
     assert!(text.contains("IMPORT"), "stdout: {}", text);
     assert!(text.contains("MAKE_CLOSURE"), "stdout: {}", text);
-    assert!(stderr(&out).is_empty(), "stderr bos olmali: {}", stderr(&out));
+    assert!(stderr(&out).is_empty(), "stderr should be empty: {}", stderr(&out));
 }
 
 #[test]
@@ -503,7 +503,7 @@ fn check_examples_pass_via_cli() {
         assert_eq!(
             code(&out),
             0,
-            "{} check basarisiz. stderr: {}",
+            "{} check failed. stderr: {}",
             name,
             stderr(&out)
         );

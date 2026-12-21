@@ -1,12 +1,12 @@
-//! Çift depolamalı birleşik `Table` (SPEC §6).
+//! Dual-storage unified `Table` (SPEC §6).
 //!
-//! - Negatif olmayan sonlu tam sayı `Number` key'ler (`0, 1, 2...`) düz
-//!   `Vec<Option<Value>>` dizisinde tutulur.
-//! - Diğer tüm `Number` key'ler (negatif, kesirli) ve tüm `String` key'ler
-//!   eklenme sırasını koruyan `Vec + HashMap` haritasında tutulur.
-//! - `0` (`Number`) ile `"0"` (`String`) asla çakışmaz.
-//! - `nil` atamak key'i siler.
-//! - `NaN` / `Infinity` key `ValueError`, String/Number dışındaki key `TypeError`.
+//! - Non-negative finite integer `Number` keys (`0, 1, 2...`) live in a flat
+//!   `Vec<Option<Value>>` array.
+//! - Every other `Number` key (negative, fractional) and all `String` keys
+//!   live in a `Vec + HashMap` map that preserves insertion order.
+//! - `0` (`Number`) and `"0"` (`String`) never collide.
+//! - Assigning `nil` deletes the key.
+//! - A `NaN` / `Infinity` key raises `ValueError`; a key that is not String/Number raises `TypeError`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -15,7 +15,7 @@ use std::rc::Rc;
 use crate::error::{ErrorKind, LullError};
 use crate::value::Value;
 
-/// Tablo anahtarı: `String` veya `Number` (bit deseni).
+/// Table key: `String` or `Number` (bit pattern).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TableKey {
     String(Rc<str>),
@@ -23,7 +23,7 @@ pub enum TableKey {
 }
 
 impl TableKey {
-    /// Anahtarı `Value`'ya geri çevirir.
+    /// Converts the key back into a `Value`.
     pub fn to_value(&self) -> Value {
         match self {
             TableKey::String(s) => Value::String(s.clone()),
@@ -32,14 +32,14 @@ impl TableKey {
     }
 }
 
-/// Key sınıflandırması.
+/// Key classification.
 enum KeyClass {
     Array(usize),
     Map(TableKey),
 }
 
-/// Negatif olmayan sonlu tam sayı `Number` değerini dizi indeksine çevirir.
-/// `-0.0` da `0` kabul edilir.
+/// Converts a non-negative finite integer `Number` value into an array index.
+/// `-0.0` is also treated as `0`.
 fn array_index(n: f64) -> Option<usize> {
     if n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= u32::MAX as f64 {
         Some(if n == 0.0 { 0 } else { n as usize })
@@ -54,13 +54,13 @@ fn classify_key(key: &Value) -> Result<KeyClass, LullError> {
             if n.is_nan() || n.is_infinite() {
                 return Err(LullError::new(
                     ErrorKind::ValueError,
-                    format!("gecersiz table key: {}", n),
+                    format!("invalid table key: {}", n),
                 ));
             }
             match array_index(*n) {
                 Some(i) => Ok(KeyClass::Array(i)),
                 None => {
-                    // `-0.0` zaten array_index'te 0'a düşer; normalizasyon.
+                    // `-0.0` already falls to 0 in array_index; normalize anyway.
                     let bits = if *n == 0.0 { 0.0f64.to_bits() } else { n.to_bits() };
                     Ok(KeyClass::Map(TableKey::NumberBits(bits)))
                 }
@@ -70,14 +70,14 @@ fn classify_key(key: &Value) -> Result<KeyClass, LullError> {
         other => Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "table key String veya Number olmalidir, bulunan: {}",
+                "table key must be String or Number, found: {}",
                 other.type_name()
             ),
         )),
     }
 }
 
-/// Birleşik tablo verisi.
+/// Unified table data.
 #[derive(Default)]
 pub struct Table {
     array: Vec<Option<Value>>,
@@ -91,7 +91,7 @@ impl Table {
         Self::default()
     }
 
-    /// Dolu eleman sayısı (dizi + harita).
+    /// Number of occupied elements (array + map).
     pub fn len(&self) -> usize {
         self.count
     }
@@ -100,7 +100,7 @@ impl Table {
         self.count == 0
     }
 
-    /// Key var mı? Geçersiz key türü `TypeError`, NaN/Sonsuz `ValueError`.
+    /// Does the key exist? An invalid key type raises `TypeError`; NaN/Infinity raises `ValueError`.
     pub fn has(&self, key: &Value) -> Result<bool, LullError> {
         match classify_key(key)? {
             KeyClass::Array(i) => Ok(i < self.array.len() && self.array[i].is_some()),
@@ -108,7 +108,7 @@ impl Table {
         }
     }
 
-    /// Key okur; yoksa `nil`.
+    /// Reads a key; returns `nil` when absent.
     pub fn get(&self, key: &Value) -> Result<Value, LullError> {
         match classify_key(key)? {
             KeyClass::Array(i) => Ok(self
@@ -124,7 +124,7 @@ impl Table {
         }
     }
 
-    /// Key yazar. `nil` değer key'i siler.
+    /// Writes a key. A `nil` value deletes the key.
     pub fn set(&mut self, key: Value, value: Value) -> Result<(), LullError> {
         match classify_key(&key)? {
             KeyClass::Array(i) => {
@@ -150,7 +150,7 @@ impl Table {
                     if let Some(idx) = self.map_index.remove(&k) {
                         self.map.remove(idx);
                         self.count -= 1;
-                        // Silme sonrası kaymış indeksleri güncelle.
+                        // Update indices shifted by the removal.
                         for (j, (mk, _)) in self.map.iter().enumerate().skip(idx) {
                             self.map_index.insert(mk.clone(), j);
                         }
@@ -168,7 +168,7 @@ impl Table {
         }
     }
 
-    /// Key'i siler ve eski değeri döndürür (yoksa `nil`).
+    /// Deletes a key and returns the previous value (`nil` when absent).
     pub fn remove(&mut self, key: &Value) -> Result<Value, LullError> {
         let old = self.get(key)?;
         if !matches!(old, Value::Nil) {
@@ -177,14 +177,14 @@ impl Table {
         Ok(old)
     }
 
-    /// Dizi sonuna eleman ekler (dizideki en yüksek indeksin bir fazlası).
+    /// Appends an element to the end of the array (one past the highest index).
     pub fn push(&mut self, value: Value) -> Result<(), LullError> {
         let idx = self.array.len();
         self.array.push(None);
         self.set(Value::Number(idx as f64), value)
     }
 
-    /// Dizideki son dolu elemanı çıkarır; boşsa `nil`.
+    /// Pops the last occupied element in the array; returns `nil` when empty.
     pub fn pop(&mut self) -> Value {
         while let Some(last) = self.array.last() {
             if last.is_some() {
@@ -197,15 +197,15 @@ impl Table {
         Value::Nil
     }
 
-    /// Dizi sonundaki boş yuvaları kırpar (gözlemlenebilir davranışı değiştirmez).
+    /// Trims empty slots at the end of the array (does not change observable behavior).
     fn trim_array(&mut self) {
         while matches!(self.array.last(), Some(None)) {
             self.array.pop();
         }
     }
 
-    /// `pairs` snapshot'ı: önce dizi 0.. artan sırada dolu elemanlar,
-    /// sonra harita eklenme sırasında.
+    /// `pairs` snapshot: first the occupied array elements in ascending 0.. order,
+    /// then the map entries in insertion order.
     pub fn snapshot_pairs(&self) -> Vec<(Value, Value)> {
         let mut out = Vec::with_capacity(self.count);
         for (i, slot) in self.array.iter().enumerate() {
@@ -219,7 +219,7 @@ impl Table {
         out
     }
 
-    /// Harita bölümünde bir string key var mı? (Test / hata ayıklama.)
+    /// Does a string key exist in the map section? (Testing / debugging.)
     pub fn has_map_string(&self, key: &str) -> bool {
         self.map_index
             .contains_key(&TableKey::String(Rc::from(key)))

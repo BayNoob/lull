@@ -1,5 +1,5 @@
-//! Faz 4 uçtan uca entegrasyon: `examples/main.lull` + `math_util.lull`
-//! gerçek kaynaklarıyla `Engine` üzerinde baştan sona çalıştırılır.
+//! Phase 4 end-to-end integration: `examples/main.lull` + `math_util.lull`
+//! run from start to finish on `Engine` with their real sources.
 
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +27,7 @@ impl Host for ExamplesHost {
     }
 
     fn input(&self, _prompt: &str) -> Result<String, String> {
-        Err("girdi yok".to_string())
+        Err("no input".to_string())
     }
 
     fn resolve_module(&self, _from: Option<&str>, target: &str) -> Result<String, String> {
@@ -35,7 +35,7 @@ impl Host for ExamplesHost {
         if name == "math_util" || name == "examples/math_util" {
             Ok("math_util.lull".to_string())
         } else {
-            Err(format!("bilinmeyen modul: {}", target))
+            Err(format!("unknown module: {}", target))
         }
     }
 
@@ -43,7 +43,7 @@ impl Host for ExamplesHost {
         if resolved == "math_util.lull" {
             Ok(MATH_SRC.to_string())
         } else {
-            Err(format!("modul yok: {}", resolved))
+            Err(format!("module not found: {}", resolved))
         }
     }
 
@@ -77,35 +77,35 @@ fn examples_main_end_to_end_full_output() {
     let mut engine = Engine::new(host.clone());
     let result = engine
         .run(MAIN_SRC, "examples/main.lull")
-        .expect("examples/main.lull calisabilmeliydi");
+        .expect("examples/main.lull should be runnable");
 
     let expected = [
-        "Toplam: 7",
-        "Iki kat: 10",
-        "ilk",
-        "string sifir",
+        "Sum: 7",
+        "Double: 10",
+        "first",
+        "string zero",
         "lull",
         "Lull Test",
-        "eksi bir",
+        "minus one",
         "42 str=42",
-        "pair -> 0 = ilk",
-        "pair -> 1 = ikinci",
-        "pair -> ad = lull",
-        "pair -> oyun adi = Lull Test",
-        "pair -> 0 = string sifir",
-        "pair -> -1 = eksi bir",
+        "pair -> 0 = first",
+        "pair -> 1 = second",
+        "pair -> name = lull",
+        "pair -> game name = Lull Test",
+        "pair -> 0 = string zero",
+        "pair -> -1 = minus one",
         "left read=2",
         "ABC",
-        "Yakalandi: TempExpiredError -> temp 'anahtar' okuma kotasi tukendi",
-        "Canlandi: XYZ",
-        "5'ten buyuk",
-        "10'dan buyuk",
-        "tur=3",
-        "repeat sayac=3",
-        "loop adim=2",
-        "BayNoob (75) -> yasiyor",
-        "msg=kanal-ok",
-        "Tamamlandi\t\"lull\"\\v0.1",
+        "Caught: TempExpiredError -> temp 'key' read quota exhausted",
+        "Revived: XYZ",
+        "greater than 5",
+        "greater than 10",
+        "rounds=3",
+        "repeat count=3",
+        "loop step=2",
+        "BayNoob (75) -> alive",
+        "msg=channel-ok",
+        "Done\t\"lull\"\\v0.1",
     ];
     let actual = host.prints.lock().unwrap().clone();
     assert_eq!(actual, expected.iter().map(|s| s.to_string()).collect::<Vec<_>>());
@@ -113,6 +113,6 @@ fn examples_main_end_to_end_full_output() {
     assert_eq!(
         host.sleeps.lock().unwrap().as_slice(),
         &[0.02],
-        "time.wait(0.02) host uzerinden gecmeli"
+        "time.wait(0.02) must go through the host"
     );
 }

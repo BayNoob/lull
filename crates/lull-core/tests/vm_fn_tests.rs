@@ -1,4 +1,4 @@
-//! Faz 3 fonksiyon, closure ve upvalue VM testleri.
+//! Phase 3 function, closure and upvalue VM tests.
 
 mod common;
 
@@ -9,13 +9,13 @@ use lull_core::Value;
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
         err.kind, kind,
-        "beklenen {:?}, bulunan: {} (kaynak: {:?})",
+        "expected {:?}, found: {} (source: {:?})",
         kind, err, src
     );
 }
 
 // ----------------------------------------------------------------------
-// Temel fonksiyonlar
+// Basic functions
 // ----------------------------------------------------------------------
 
 #[test]
@@ -45,9 +45,9 @@ return fact(6)";
 #[test]
 fn named_function_calls_other_function() {
     let src = "\
-function kare(x) { return x * x }
-function toplamKare(a, b) { return kare(a) + kare(b) }
-return toplamKare(3, 4)";
+function square(x) { return x * x }
+function sumSquares(a, b) { return square(a) + square(b) }
+return sumSquares(3, 4)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "25");
 }
@@ -59,16 +59,16 @@ fn function_returning_nothing_is_nil() {
 }
 
 // ----------------------------------------------------------------------
-// Closure ve upvalue
+// Closures and upvalues
 // ----------------------------------------------------------------------
 
 #[test]
 fn closure_captures_outer_local_by_reference() {
     let src = "\
-var sayi = 1
-var oku = { return sayi }
-sayi = 99
-return oku()";
+var count = 1
+var read = { return count }
+count = 99
+return read()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "99");
 }
@@ -76,12 +76,12 @@ return oku()";
 #[test]
 fn closure_writes_shared_upvalue() {
     let src = "\
-var sayac = 0
-var artir = { sayac++ }
-artir()
-artir()
-artir()
-return sayac";
+var counter = 0
+var increment = { counter++ }
+increment()
+increment()
+increment()
+return counter";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "3");
 }
@@ -89,12 +89,12 @@ return sayac";
 #[test]
 fn two_closures_share_same_upvalue() {
     let src = "\
-function sayacYap() {
+function makeCounter() {
     var n = 0
-    var artir = { n = n + 1 }\n    var oku = { return n }
-    return [artir, oku]
+    var increment = { n = n + 1 }\n    var read = { return n }
+    return [increment, read]
 }
-var c = sayacYap()
+var c = makeCounter()
 c.(0)()
 c.(0)()
 return c.(1)()";
@@ -105,12 +105,12 @@ return c.(1)()";
 #[test]
 fn closure_factory_instances_are_independent() {
     let src = "\
-function yap(baslangic) {
-    var n = baslangic
+function make(start) {
+    var n = start
     return { n = n + 1; return n }
 }
-var a = yap(0)
-var b = yap(10)
+var a = make(0)
+var b = make(10)
 a()
 a()
 b()
@@ -123,11 +123,11 @@ return a() + b()";
 #[test]
 fn closure_captures_parameter() {
     let src = "\
-function carpan(x) {
+function factor(x) {
     return function(y) { return x * y }
 }
-var ucle = carpan(3)
-return ucle(7)";
+var triple = factor(3)
+return triple(7)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "21");
 }
@@ -135,17 +135,17 @@ return ucle(7)";
 #[test]
 fn two_level_nested_upvalue() {
     let src = "\
-function dis() {
+function outer() {
     var x = 10
-    function orta() {
-        function ic() {
+    function middle() {
+        function inner() {
             return x + 5
         }
-        return ic()
+        return inner()
     }
-    return orta()
+    return middle()
 }
-return dis()";
+return outer()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "15");
 }
@@ -153,16 +153,16 @@ return dis()";
 #[test]
 fn two_level_nested_upvalue_write() {
     let src = "\
-function dis() {
+function outer() {
     var x = 1
-    function orta() {
-        function ic() { x = x + 10 }
-        ic()
+    function middle() {
+        function inner() { x = x + 10 }
+        inner()
     }
-    orta()
+    middle()
     return x
 }
-return dis()";
+return outer()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "11");
 }
@@ -170,13 +170,13 @@ return dis()";
 #[test]
 fn closure_in_loop_captures_slot_value_per_scope() {
     let src = "\
-var sonuc = 0
+var result = 0
 for i = 0, i < 3, i++ {
     var k = i * 10
     var f = { return k }
-    sonuc = sonuc + f()
+    result = result + f()
 }
-return sonuc";
+return result";
     // 0 + 10 + 20
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "30");
@@ -185,21 +185,21 @@ return sonuc";
 #[test]
 fn val_upvalue_assignment_is_mutability_error_catchable() {
     let src = "\
-val sabit = 1
-var f = { sabit = 2 }
+val fixed = 1
+var f = { fixed = 2 }
 try {
     f()
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "MutabilityError");
 }
 
 #[test]
 fn val_upvalue_update_is_mutability_error() {
-    let e = run_err("val sabit = 1\nvar f = { sabit++ }\nf()");
+    let e = run_err("val fixed = 1\nvar f = { fixed++ }\nf()");
     assert_kind(&e, ErrorKind::MutabilityError, "val upvalue ++");
 }
 
@@ -208,17 +208,17 @@ fn temp_captured_by_closure_is_rejected() {
     let src = "temp(2, 0) var t = 1\nvar f = { return t }\nf()";
     let e = run_err(src);
     assert_kind(&e, ErrorKind::RuntimeError, src);
-    assert!(e.message.contains("temp"), "mesaj: {}", e.message);
+    assert!(e.message.contains("temp"), "message: {}", e.message);
 }
 
 // ----------------------------------------------------------------------
-// Protolar arası global erişim ve döngü/catch yakalama regresyonları
+// Cross-proto global access and loop/catch capture regressions
 // ----------------------------------------------------------------------
 
 #[test]
 fn global_var_accessible_from_function_with_own_constants() {
-    // Eski hata: GlobalSym'deki name_const ana proto'ya aitti; f kendi
-    // sabit havuzunda "g" yerine "X" okuyabiliyordu.
+    // Old bug: name_const in GlobalSym belonged to the main proto; f could
+    // read "X" instead of "g" from its own constant pool.
     let src = "\
 global var g = \"G\"
 function f() { return \"X\" + g }
@@ -230,16 +230,16 @@ return f() + \":\" + h() + \":\" + f()";
 #[test]
 fn public_functions_can_call_each_other() {
     let src = "\
-public function bir() { return 20 }
-public function iki() { return bir() + 22 }
-return iki()";
+public function one() { return 20 }
+public function two() { return one() + 22 }
+return two()";
     assert_eq!(eval_str(src), "42");
 }
 
 #[test]
 fn global_temp_read_from_function_uses_its_own_temp_refs() {
-    // Eski hata: global g'nin temp_ref tid'si f'nin FrameTemp(t) slotuna
-    // denk gelip global yerine yerel temp okuyabiliyordu.
+    // Old bug: the temp_ref tid of global g could collide with f's FrameTemp(t)
+    // slot and read a local temp instead of the global one.
     let src = "\
 temp(2, 1) public var g = \"G\"
 function f() {
@@ -261,22 +261,22 @@ try {
 } catch e {
     return e.kind
 }
-return \"yok\"";
+return \"missing\"";
     assert_eq!(eval_str(src), "TempExpiredError");
 }
 
 #[test]
 fn closure_captures_for_c_loop_variable() {
     let src = "\
-var toplam = 0
+var total = 0
 var fs = []
 for i = 0, i < 3, i++ {
     var f = { return i }
     fs.push(f)
-    toplam = toplam + f()
+    total = total + f()
 }
-return toString(toplam) + \":\" + toString(fs.(0)())";
-    // for-c değişkeni döngü kapsamında tek hücredir; döngü bitince i = 3.
+return toString(total) + \":\" + toString(fs.(0)())";
+    // The for-c variable is a single cell in the loop scope; when the loop ends i = 3.
     assert_eq!(eval_str(src), "3:3");
 }
 
@@ -298,16 +298,16 @@ fn closure_captures_catch_variable() {
     let src = "\
 var fs = []
 try {
-    error(\"patla\")
+    error(\"boom\")
 } catch e {
     fs.push({ return e.message })
 }
 return fs.(0)()";
-    assert_eq!(eval_str(src), "patla");
+    assert_eq!(eval_str(src), "boom");
 }
 
 // ----------------------------------------------------------------------
-// Parametreler / dönüş tipleri / hatalar
+// Parameters / return types / errors
 // ----------------------------------------------------------------------
 
 #[test]
@@ -324,31 +324,31 @@ return f(1) + f(1, nil) * 1000 + f(1, nil, nil) * 100000 + f(1, 2, 3) * 10000000
 #[test]
 fn default_param_expression_evaluated_only_when_needed() {
     let src = "\
-var cagri = 0
-function uret() { cagri++; return 5 }
-function f(x = uret()) { return x }
+var calls = 0
+function makeValue() { calls++; return 5 }
+function f(x = makeValue()) { return x }
 var a = f(7)
 var b = f()
 var c = f(nil)
-return toString(cagri) + \":\" + toString(a) + \":\" + toString(b) + \":\" + toString(c)";
+return toString(calls) + \":\" + toString(a) + \":\" + toString(b) + \":\" + toString(c)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "2:7:5:5");
 }
 
 #[test]
 fn missing_required_argument_is_runtime_error() {
-    // SPEC argüman sayısı hatalarında türü sabitlemez; VM çağrı arity
-    // uyuşmazlığını RuntimeError olarak raporlar.
+    // SPEC does not fix the error kind for argument-count errors; the VM reports
+    // call arity mismatches as RuntimeError.
     let e = run_err("function f(a, b) { return a + b }\nf(1)");
-    assert_kind(&e, ErrorKind::RuntimeError, "eksik arguman");
-    assert!(e.message.contains("arguman"), "mesaj: {}", e.message);
+    assert_kind(&e, ErrorKind::RuntimeError, "missing argument");
+    assert!(e.message.contains("argument"), "message: {}", e.message);
 }
 
 #[test]
 fn too_many_arguments_is_runtime_error() {
     let e = run_err("function f(a) { return a }\nf(1, 2)");
-    assert_kind(&e, ErrorKind::RuntimeError, "fazla arguman");
-    assert!(e.message.contains("arguman"), "mesaj: {}", e.message);
+    assert_kind(&e, ErrorKind::RuntimeError, "too many arguments");
+    assert!(e.message.contains("argument"), "message: {}", e.message);
 }
 
 #[test]
@@ -371,8 +371,8 @@ fn typed_return_mismatch_is_type_error() {
 
 #[test]
 fn typed_return_implicit_nil_is_type_error_when_annotated() {
-    // Açık dönüş yoksa örtük `return nil` tip kontrolüne takılmaz (v0.1 kararı:
-    // kontrol yalnızca açık `return expr` üzerinde yapılır).
+    // Without an explicit return, the implicit `return nil` is not type-checked (v0.1 decision:
+    // the check is only performed on an explicit `return expr`).
     let (v, _) = run_ok("function f(): Number { }\nreturn typeof(f())");
     assert_eq!(v.to_display_string(), "nil");
 }
@@ -380,18 +380,18 @@ fn typed_return_implicit_nil_is_type_error_when_annotated() {
 #[test]
 fn calling_non_callable_is_type_error() {
     let e = run_err("var x = 5\nx()");
-    assert_kind(&e, ErrorKind::TypeError, "cagrilamaz");
+    assert_kind(&e, ErrorKind::TypeError, "not callable");
 }
 
 // ----------------------------------------------------------------------
-// Yüksek mertebe
+// Higher order
 // ----------------------------------------------------------------------
 
 #[test]
 fn closure_passed_as_argument() {
     let src = "\
-function uygula(f, x) { return f(x) }
-return uygula(function(a) { return a * 3 }, 14)";
+function apply(f, x) { return f(x) }
+return apply(function(a) { return a * 3 }, 14)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "42");
 }
@@ -399,8 +399,8 @@ return uygula(function(a) { return a * 3 }, 14)";
 #[test]
 fn closure_returned_from_function_and_called_immediately() {
     let src = "\
-function uret(x) { return { return x + 1 } }
-return uret(41)()";
+function make(x) { return { return x + 1 } }
+return make(41)()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "42");
 }
@@ -408,10 +408,10 @@ return uret(41)()";
 #[test]
 fn higher_order_map_like_pipeline() {
     let src = "\
-function uygula2(f, g) { return function(x) { return g(f(x)) } }
-var kirp = function(x) { return x - 1 }
-var iki = function(x) { return x * 2 }
-var h = uygula2(kirp, iki)
+function compose(f, g) { return function(x) { return g(f(x)) } }
+var dec = function(x) { return x - 1 }
+var double = function(x) { return x * 2 }
+var h = compose(dec, double)
 return h(6) + h(11)";
     // h(6)=10, h(11)=20 => 30
     let (v, _) = run_ok(src);
@@ -421,8 +421,8 @@ return h(6) + h(11)";
 #[test]
 fn closure_stored_in_table_and_called() {
     let src = "\
-var tablo = [ artir = function(x) { return x + 1 } ]
-return tablo.artir(4)";
+var table = [ increment = function(x) { return x + 1 } ]
+return table.increment(4)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "5");
 }
@@ -432,23 +432,23 @@ fn function_value_typeof_is_function() {
     let (v, host) = run_ok(
         "function f() {}\nvar g = {}\nprint(typeof(f))\nprint(typeof(g))\nreturn true",
     );
-    assert!(matches!(v, Value::Bool(true)), "true bekleniyordu: {:?}", v);
+    assert!(matches!(v, Value::Bool(true)), "expected true: {:?}", v);
     assert_eq!(host.printed(), vec!["Function", "Function"]);
 }
 
 // ----------------------------------------------------------------------
-// Yığın sızıntısı (run_ok / run_err zaten stack_len == 0 doğrular)
+// Stack leaks (run_ok / run_err already verify stack_len == 0)
 // ----------------------------------------------------------------------
 
 #[test]
 fn nested_calls_and_errors_leave_no_stack_leak() {
     let src = "\
 function a(n) { if n <= 0 { return 0 } return n + a(n - 1) }
-var toplam = 0
-for i = 0, i < 5, i++ { toplam = toplam + a(i) }
-function patlat() { error(\"x\") }
-try { patlat() } catch e { toplam = toplam + len(e.message) }
-return toplam";
+var total = 0
+for i = 0, i < 5, i++ { total = total + a(i) }
+function explode() { error(\"x\") }
+try { explode() } catch e { total = total + len(e.message) }
+return total";
     // a(0..4) = 0+1+3+6+10 = 20; len("x")=1 => 21
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "21");

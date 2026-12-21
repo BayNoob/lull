@@ -1,7 +1,7 @@
-//! `lull` v0.1 yerleşik fonksiyonları ve metotları (Faz 3 kapsamı).
+//! `lull` v0.1 built-in functions and methods (Phase 3 scope).
 //!
 //! Global builtins: `print`, `input`, `typeof`, `toString`, `toNumber`, `len`,
-//! `error`, `pairs`, `time` (tablo), `task` (tablo).
+//! `error`, `pairs`, `time` (table), `task` (table).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -18,13 +18,13 @@ fn arity_err(name: &str, expected: &str, got: usize) -> LullError {
     LullError::new(
         ErrorKind::TypeError,
         format!(
-            "{} {} arguman bekler, verilen: {}",
+            "{} expects {}, got: {}",
             name, expected, got
         ),
     )
 }
 
-/// Tüm global builtins'i isimden çağrılabilir biçimde döndürür.
+/// Returns all global builtins, callable by name.
 pub fn builtins() -> HashMap<Arc<str>, Arc<NativeFunction>> {
     let mut map: HashMap<Arc<str>, Arc<NativeFunction>> = HashMap::new();
 
@@ -46,8 +46,8 @@ pub fn builtins() -> HashMap<Arc<str>, Arc<NativeFunction>> {
     map
 }
 
-/// `time` / `task` gibi tablo biçimli yerleşik global. VM, global çözümlemede
-/// (kayıtlı native'lerin ardından) bunu çağırır.
+/// Table-shaped built-in global such as `time` / `task`. The VM calls this during
+/// global resolution (after registered natives).
 pub fn builtin_table(name: &str) -> Option<Value> {
     match name {
         "time" => Some(make_time_table()),
@@ -98,34 +98,34 @@ fn builtin_input(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError
             Value::String(s) => s,
             other => return Err(type_error("String", other)),
         },
-        n => return Err(arity_err("input", "0 veya 1", n)),
+        n => return Err(arity_err("input", "0 or 1 arguments", n)),
     };
     match ctx.host.input(prompt) {
         Ok(s) => Ok(Value::from_string(s)),
         Err(e) => Err(LullError::new(
             ErrorKind::RuntimeError,
-            format!("input hatasi: {}", e),
+            format!("input error: {}", e),
         )),
     }
 }
 
 fn builtin_typeof(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
-        return Err(arity_err("typeof", "tam olarak 1", args.len()));
+        return Err(arity_err("typeof", "exactly 1 argument", args.len()));
     }
     Ok(Value::from_str(args[0].type_name()))
 }
 
 fn builtin_to_string(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
-        return Err(arity_err("toString", "tam olarak 1", args.len()));
+        return Err(arity_err("toString", "exactly 1 argument", args.len()));
     }
     Ok(Value::from_string(args[0].to_display_string()))
 }
 
 fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
-        return Err(arity_err("toNumber", "tam olarak 1", args.len()));
+        return Err(arity_err("toNumber", "exactly 1 argument", args.len()));
     }
     match &args[0] {
         Value::Number(n) => Ok(Value::Number(*n)),
@@ -137,7 +137,7 @@ fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
         other => Err(LullError::new(
             ErrorKind::TypeError,
             format!(
-                "toNumber argumani Number, String veya Boolean olmalidir, bulunan: {}",
+                "toNumber argument must be Number, String or Boolean, found: {}",
                 other.type_name()
             ),
         )),
@@ -146,18 +146,18 @@ fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
 
 fn builtin_len(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
-        return Err(arity_err("len", "tam olarak 1", args.len()));
+        return Err(arity_err("len", "exactly 1 argument", args.len()));
     }
     match &args[0] {
         Value::String(s) => Ok(Value::Number(s.chars().count() as f64)),
         Value::Table(t) => Ok(Value::Number(t.borrow().len() as f64)),
-        other => Err(type_error("String veya Table", other)),
+        other => Err(type_error("String or Table", other)),
     }
 }
 
 fn builtin_error(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
-        return Err(arity_err("error", "tam olarak 1", args.len()));
+        return Err(arity_err("error", "exactly 1 argument", args.len()));
     }
     Err(LullError::new(
         ErrorKind::RuntimeError,
@@ -171,7 +171,7 @@ fn builtin_pairs(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullErro
     }
     Err(LullError::new(
         ErrorKind::ValueError,
-        "pairs yalnizca 'for k, v in pairs(tablo)' icinde kullanilabilir",
+        "pairs can only be used inside 'for k, v in pairs(table)'",
     ))
 }
 
@@ -181,7 +181,7 @@ fn builtin_pairs(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullErro
 
 fn sleep_arg(name: &str, args: &[Value]) -> Result<f64, LullError> {
     if args.len() != 1 {
-        return Err(arity_err(name, "tam olarak 1", args.len()));
+        return Err(arity_err(name, "exactly 1 argument", args.len()));
     }
     let Value::Number(n) = &args[0] else {
         return Err(type_error("Number", &args[0]));
@@ -189,7 +189,7 @@ fn sleep_arg(name: &str, args: &[Value]) -> Result<f64, LullError> {
     if n.is_nan() || n.is_infinite() || *n < 0.0 {
         return Err(LullError::new(
             ErrorKind::ValueError,
-            format!("time.{} suresi negatif olamaz: {}", name, n),
+            format!("time.{} duration cannot be negative: {}", name, n),
         ));
     }
     Ok(*n)
@@ -211,16 +211,16 @@ fn builtin_time_wait(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullE
 
 fn builtin_time_clock(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if !args.is_empty() {
-        return Err(arity_err("clock", "tam olarak 0", args.len()));
+        return Err(arity_err("clock", "exactly 0 arguments", args.len()));
     }
     Ok(Value::Number(ctx.host.clock_secs()))
 }
 
 fn builtin_time_os(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if !args.is_empty() {
-        return Err(arity_err("os", "tam olarak 0", args.len()));
+        return Err(arity_err("os", "exactly 0 arguments", args.len()));
     }
-    // Derleme zamanı sabiti; OS çağrısı/IO değildir.
+    // Compile-time constant; not an OS call or I/O.
     Ok(Value::from_str(std::env::consts::OS))
 }
 
@@ -231,7 +231,7 @@ fn builtin_time_date(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullE
             Value::String(s) => Ok(Value::from_string(ctx.host.format_date(Some(s)))),
             other => Err(type_error("String", other)),
         },
-        n => Err(arity_err("date", "0 veya 1", n)),
+        n => Err(arity_err("date", "0 or 1 arguments", n)),
     }
 }
 
@@ -243,13 +243,13 @@ fn builtin_task_spawn(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
     let Some(factory) = ctx.thread_factory.clone() else {
         return Err(LullError::new(
             ErrorKind::RuntimeError,
-            "task bu baglamda kullanilamaz",
+            "task cannot be used in this context",
         ));
     };
     if args.is_empty() {
         return Err(LullError::new(
             ErrorKind::TypeError,
-            "task fonksiyonu en az 1 arguman bekler (fonksiyon)",
+            "task function expects at least 1 argument (a function)",
         ));
     }
     factory(&args[0], &args[1..])
@@ -257,13 +257,13 @@ fn builtin_task_spawn(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
 
 fn builtin_task_channel(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if !args.is_empty() {
-        return Err(arity_err("channel", "tam olarak 0", args.len()));
+        return Err(arity_err("channel", "exactly 0 arguments", args.len()));
     }
     Ok(crate::task::new_channel())
 }
 
-/// Bir değerin `.isim` üyesi yerleşik metot mu? Tablo için metot önceliklidir;
-/// raw key erişimi çağıranın (VM) sorumluluğundadır.
+/// Is the `.name` member of a value a built-in method? For tables, methods take priority;
+/// raw key access is the caller's (VM's) responsibility.
 pub fn builtin_member(receiver: &Value, name: &str) -> Option<Value> {
     let method = match (receiver, name) {
         (Value::String(_), "len") => MethodKind::StrLen,
@@ -295,7 +295,7 @@ pub fn builtin_member(receiver: &Value, name: &str) -> Option<Value> {
     })))
 }
 
-/// `BoundNative` çağrısını yürütür.
+/// Executes a `BoundNative` call.
 pub fn call_method(
     _ctx: &mut NativeCtx,
     receiver: &Value,
@@ -326,7 +326,12 @@ pub fn call_method(
         | MethodKind::ChannelSend => 1,
     };
     if args.len() != expected {
-        return Err(arity_err(method.name(), &format!("tam olarak {}", expected), args.len()));
+        let expected_text = if expected == 1 {
+            "exactly 1 argument".to_string()
+        } else {
+            format!("exactly {} arguments", expected)
+        };
+        return Err(arity_err(method.name(), &expected_text, args.len()));
     }
 
     match method {

@@ -1,9 +1,9 @@
-public function topla(a: Number, b: Number): Number {
+public function add(a: Number, b: Number): Number {
     return a + b
 }
 
-private var gizliCarpan: Number = 2
+private var hiddenFactor: Number = 2
 
-public function ikiKat(x: Number): Number {
-    return x * gizliCarpan
+public function double(x: Number): Number {
+    return x * hiddenFactor
 }

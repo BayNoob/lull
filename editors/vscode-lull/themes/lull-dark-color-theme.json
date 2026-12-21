@@ -1,4 +1,4 @@
-{
+﻿{
   "$schema": "vscode://schemas/color-theme",
   "name": "lull Dark",
   "type": "dark",
@@ -17,7 +17,7 @@
   },
   "tokenColors": [
     {
-      "name": "Yorumlar",
+      "name": "Comments",
       "scope": ["comment", "punctuation.definition.comment"],
       "settings": { "foreground": "#5c6a82", "fontStyle": "italic" }
     },
@@ -27,37 +27,37 @@
       "settings": { "foreground": "#9ece6a" }
     },
     {
-      "name": "Sayi",
+      "name": "Numbers",
       "scope": ["constant.numeric"],
       "settings": { "foreground": "#ff9e64" }
     },
     {
-      "name": "Kontrol anahtar kelimeleri",
+      "name": "Control keywords",
       "scope": ["keyword.control", "keyword.operator.word", "keyword.other"],
       "settings": { "foreground": "#bb9af7" }
     },
     {
-      "name": "Bildirim anahtar kelimeleri",
+      "name": "Declaration keywords",
       "scope": ["storage.type", "storage.modifier"],
       "settings": { "foreground": "#7aa2f7" }
     },
     {
-      "name": "Tipler",
+      "name": "Types",
       "scope": ["support.type"],
       "settings": { "foreground": "#2ac3de" }
     },
     {
-      "name": "Sabitler",
+      "name": "Constants",
       "scope": ["constant.language"],
       "settings": { "foreground": "#f7768e", "fontStyle": "bold" }
     },
     {
-      "name": "Yerlesik fonksiyonlar",
+      "name": "Built-in functions",
       "scope": ["support.function.builtin"],
       "settings": { "foreground": "#e0af68" }
     },
     {
-      "name": "Fonksiyon adlari",
+      "name": "Function names",
       "scope": ["entity.name.function"],
       "settings": { "foreground": "#7dcfff" }
     },
@@ -67,17 +67,17 @@
       "settings": { "foreground": "#f7768e", "fontStyle": "italic" }
     },
     {
-      "name": "Ozellik erisimi",
+      "name": "Property access",
       "scope": ["variable.other.property"],
       "settings": { "foreground": "#c0caf5" }
     },
     {
-      "name": "Operatorler",
+      "name": "Operators",
       "scope": ["keyword.operator"],
       "settings": { "foreground": "#89ddff" }
     },
     {
-      "name": "Noktalama",
+      "name": "Punctuation",
       "scope": ["punctuation.separator", "punctuation.accessor", "punctuation.section"],
       "settings": { "foreground": "#9aa5ce" }
     }

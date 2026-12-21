@@ -1,5 +1,5 @@
-//! Faz 2 çekirdek VM testleri: ifadeler, değişkenler, tipler, tablolar,
-//! `temp` kotaları, yerleşik fonksiyon/metotlar ve adım limiti.
+//! Phase 2 core VM tests: expressions, variables, types, tables,
+//! `temp` quotas, builtin functions/methods and the step limit.
 
 mod common;
 
@@ -10,12 +10,12 @@ use lull_core::Value;
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
         err.kind, kind,
-        "beklenen {:?}, bulunan: {} (kaynak: {:?})",
+        "expected {:?}, found: {} (source: {:?})",
         kind, err, src
     );
 }
 
-/// Çalışma zamanı hatası bekler ve türünü doğrular.
+/// Expects a runtime error and datafies its kind.
 fn rt_err(src: &str, kind: ErrorKind) -> lull_core::LullError {
     let e = run_err(src);
     assert_kind(&e, kind, src);
@@ -23,7 +23,7 @@ fn rt_err(src: &str, kind: ErrorKind) -> lull_core::LullError {
 }
 
 // ----------------------------------------------------------------------
-// Aritmetik, öncelik, mantık
+// Arithmetic, precedence, logic
 // ----------------------------------------------------------------------
 
 #[test]
@@ -65,13 +65,13 @@ fn comparison_and_equality() {
     assert_eq!(eval_str("return 3 >= 4"), "false");
     assert_eq!(eval_str("return \"a\" == \"a\""), "true");
     assert_eq!(eval_str("return nil == false"), "false");
-    // Tablolar kimlikle karşılaştırılır.
+    // Tables are compared by identity.
     assert_eq!(
         eval_str("var a = [1]\nvar b = [1]\nreturn toString(a == b) + \":\" + toString(a == a)"),
         "false:true"
     );
-    // NaN kendine eşit değildir (IEEE).
-    // toNumber basarisiz ayristirmada nil dondurur.
+    // NaN is not equal to itself (IEEE).
+    // toNumber returns nil on a failed parse.
     assert_eq!(eval_str("var n = toNumber(\"abc\")\nreturn n == nil"), "true");
 }
 
@@ -86,15 +86,15 @@ fn truthiness_and_short_circuit() {
     assert_eq!(eval_str("return 1 and 2"), "2");
     assert_eq!(eval_str("return nil and (1 + \"a\")"), "nil");
     assert_eq!(eval_str("return true or (1 + \"a\")"), "true");
-    assert_eq!(eval_str("return 1 < 2 ? \"evet\" : \"hayir\""), "evet");
-    // Sağa ilişkili ternary.
+    assert_eq!(eval_str("return 1 < 2 ? \"yes\" : \"no\""), "yes");
+    // Right-associative ternary.
     assert_eq!(eval_str("return false ? 1 : true ? 2 : 3"), "2");
-    // `not` önceliği: (not a) == b
+    // `not` precedence: (not a) == b
     assert_eq!(eval_str("return not false == true"), "true");
 }
 
 // ----------------------------------------------------------------------
-// Değişkenler, görünürlük, val/var
+// Variables, visibility, val/var
 // ----------------------------------------------------------------------
 
 #[test]
@@ -108,12 +108,12 @@ fn variables_and_scoping() {
         eval_str("var x = 1\nif false { var x = 2 }\nreturn x"),
         "1"
     );
-    // Gölgeleme blok bitince eski değere döner.
+    // Shadowing restores the old value when the block ends.
     assert_eq!(
         eval_str("var x = 5\nif true { var x = 9 }\nreturn x"),
         "5"
     );
-    // Atama dıştaki değişkeni bulur.
+    // Assignment finds the outer variable.
     assert_eq!(
         eval_str("var x = 1\nif true { x = 2 }\nreturn x"),
         "2"
@@ -148,7 +148,7 @@ fn global_and_local_visibility() {
         "public val h = 5\nh = 6\nreturn h",
         ErrorKind::MutabilityError,
     );
-    // Fonksiyon benzeri bir bloktan sonra global yaşamaya devam eder.
+    // A global keeps living after a function-like block.
     assert_eq!(
         eval_str("if true { global var g = 10 }\nreturn g"),
         "10"
@@ -157,14 +157,14 @@ fn global_and_local_visibility() {
 
 #[test]
 fn undefined_variable_is_runtime_error() {
-    let e = rt_err("return yok", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
-    let e = rt_err("yok = 1", ErrorKind::RuntimeError);
-    assert!(e.message.contains("tanimsiz"), "mesaj: {}", e.message);
+    let e = rt_err("return missing", ErrorKind::RuntimeError);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
+    let e = rt_err("missing = 1", ErrorKind::RuntimeError);
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
 }
 
 // ----------------------------------------------------------------------
-// Opsiyonel tip kontrolü
+// Optional type checking
 // ----------------------------------------------------------------------
 
 #[test]
@@ -199,44 +199,44 @@ return typeof(1) + "," + typeof("a") + "," + typeof(true) + "," + typeof(nil) + 
 }
 
 // ----------------------------------------------------------------------
-// Tablo: literaller, erişim, çift depolama
+// Table: literals, access, dual storage
 // ----------------------------------------------------------------------
 
 #[test]
 fn table_literal_and_member_access() {
     let src = r#"
-var k = "dinamik"
-var veri = [
+var k = "dynamic"
+var data = [
     "a",
     "b",
-    ad = "lull",
-    "oyun adi" = "Lull Game",
-    "0" = "str sifir",
-    (-1) = "eksi",
-    (k) = "deger"
+    name = "lull",
+    "game name" = "Lull Game",
+    "0" = "str zero",
+    (-1) = "minus",
+    (k) = "value"
 ]
-return veri.(0) + "," + veri.(1) + "," + veri.ad + "," + veri.("oyun adi") + "," + veri.("0") + "," + veri.(-1) + "," + veri.(k)
+return data.(0) + "," + data.(1) + "," + data.name + "," + data.("game name") + "," + data.("0") + "," + data.(-1) + "," + data.(k)
 "#;
-    assert_eq!(eval_str(src), "a,b,lull,Lull Game,str sifir,eksi,deger");
+    assert_eq!(eval_str(src), "a,b,lull,Lull Game,str zero,minus,value");
 }
 
 #[test]
 fn table_assignment_and_missing_key() {
     let src = r#"
-var veri = ["a", "b", ad = "lull"]
-veri.(1) = "B"
-veri.ad = "lull 0.1"
-var k = "yeni"
-veri.(k) = 7
-veri.("0") = "sifir"
-return veri.(0) + ":" + veri.(1) + ":" + veri.ad + ":" + toString(veri.yeni) + ":" + veri.("0")
+var data = ["a", "b", name = "lull"]
+data.(1) = "B"
+data.name = "lull 0.1"
+var k = "new"
+data.(k) = 7
+data.("0") = "zero"
+return data.(0) + ":" + data.(1) + ":" + data.name + ":" + toString(data.new) + ":" + data.("0")
 "#;
-    assert_eq!(eval_str(src), "a:B:lull 0.1:7:sifir");
+    assert_eq!(eval_str(src), "a:B:lull 0.1:7:zero");
 
-    assert_eq!(eval_str("var t = [1]\nreturn t.yok == nil"), "true");
+    assert_eq!(eval_str("var t = [1]\nreturn t.missing == nil"), "true");
     assert_eq!(eval_str("var t = [1]\nreturn t.(5) == nil"), "true");
     assert_eq!(
-        eval_str("var t = [1]\nt.bos = nil\nreturn toString(t.len()) + \":\" + toString(t.hasKey(\"bos\"))"),
+        eval_str("var t = [1]\nt.empty = nil\nreturn toString(t.len()) + \":\" + toString(t.hasKey(\"empty\"))"),
         "1:false"
     );
 }
@@ -278,38 +278,38 @@ return toString(before) + ":" + toString(popped) + ":" + toString(t.len()) + ":"
 var t = [10, b = "x"]
 var old = t.remove(0)
 var gone = t.remove("b")
-var missing = t.remove("yok")
+var missing = t.remove("absent")
 return toString(old) + ":" + toString(gone) + ":" + toString(missing) + ":" + toString(t.len())
 "#;
     assert_eq!(eval_str(src), "10:x:nil:0");
 
     let src = r#"
 var t = [a = 1]
-return toString(t.hasKey("a")) + ":" + toString(t.hasKey(0)) + ":" + toString(t.hasKey("yok"))
+return toString(t.hasKey("a")) + ":" + toString(t.hasKey(0)) + ":" + toString(t.hasKey("absent"))
 "#;
     assert_eq!(eval_str(src), "true:false:false");
 }
 
 #[test]
 fn table_dual_storage_semantics() {
-    // 0 (Number) ve "0" (String) ayrı key'lerdir.
+    // 0 (Number) and "0" (String) are separate keys.
     assert_eq!(
         eval_str("var t = []\nt.(0) = \"num\"\nt.(\"0\") = \"str\"\nreturn t.(0) + \":\" + t.(\"0\")"),
         "num:str"
     );
-    // Negatif ve kesirli sayı key'leri haritada tutulur.
+    // Negative and fractional numeric keys are kept in the hash map.
     assert_eq!(
         eval_str("var t = []\nt.(-1) = \"neg\"\nt.(1.5) = \"float\"\nreturn t.(-1) + \":\" + t.(1.5)"),
         "neg:float"
     );
-    // -0.0, 0 ile aynı anahtardır.
+    // -0.0 is the same key as 0.
     assert_eq!(
-        eval_str("var t = []\nt.(0.0 - 0.0) = \"sifir\"\nreturn t.(0)"),
-        "sifir"
+        eval_str("var t = []\nt.(0.0 - 0.0) = \"zero\"\nreturn t.(0)"),
+        "zero"
     );
     assert_eq!(eval_str("var t = []\nt.(0) = 1\nt.(1) = 2\nt.(2) = 3\nreturn toString(t.len())"), "3");
 
-    // Seyrek dizi: pop son dolu elemanı verir.
+    // Sparse array: pop returns the last non-empty element.
     let src = r#"
 var t = []
 t.(2) = "c"
@@ -319,7 +319,7 @@ return toString(n) + ":" + toString(p) + ":" + toString(t.len()) + ":" + toStrin
 "#;
     assert_eq!(eval_str(src), "1:c:0:true");
 
-    // push, dizinin uzunluğundan (en yüksek indeks + 1) sonra ekler.
+    // push appends after the array length (highest index + 1).
     let src = r#"
 var t = []
 t.(2) = "c"
@@ -328,7 +328,7 @@ return t.(2) + t.(3)
 "#;
     assert_eq!(eval_str(src), "cd");
 
-    // Tablolar referans tipidir.
+    // Tables are reference types.
     let src = r#"
 var a = [1]
 var b = a
@@ -337,7 +337,7 @@ return toString(a.(0))
 "#;
     assert_eq!(eval_str(src), "9");
 
-    // İç içe tablo erişimi.
+    // Nested table access.
     let src = r#"
 var t = [ [1, 2], [a = [b = 3]] ]
 return toString(t.(1).a.b) + toString(t.(0).(1))
@@ -369,8 +369,8 @@ fn string_and_number_methods() {
 return " AbC ".trim().lower() + ":" + "abc".upper() + ":" + "abc".len().toString() + ":" + toString("abcdef".contains("cd")) + ":" + toString("abc".contains("x"))
 "#;
     assert_eq!(eval_str(src), "abc:ABC:3:true:false");
-    // UTF-8 karakter sayısı.
-    assert_eq!(eval_str("return \"ağ\".len().toString()"), "2");
+    // UTF-8 character count.
+    assert_eq!(eval_str("return \"éé\".len().toString()"), "2");
 
     let src = r#"
 return 42.toString() + ":" + (2.7).floor().toString() + ":" + (2.1).ceil().toString() + ":" + (0 - 5).abs().toString()
@@ -384,7 +384,7 @@ fn builtin_print_formatting() {
         "print(1, \"a\", true)\nprint()\nprint(nil)\nprint(1.0, 2.5, -0.0)\nprint(\"x\" + \"y\")",
     );
     assert_eq!(lines, vec!["1 a true", "", "nil", "1 2.5 0", "xy"]);
-    // print dönüşü nil'dir.
+    // print returns nil.
     assert_eq!(eval_str("var r = print(\"x\")\nreturn r == nil"), "true");
 }
 
@@ -398,9 +398,9 @@ fn builtin_conversions_len_error_pairs() {
     assert_eq!(eval_str("return toString(len(\"abc\")) + toString(len([1, 2, 3]))"), "33");
 
     let e = rt_err("error(\"boom\")", ErrorKind::RuntimeError);
-    assert!(e.message.contains("boom"), "mesaj: {}", e.message);
+    assert!(e.message.contains("boom"), "message: {}", e.message);
     let e = rt_err("error(42)", ErrorKind::RuntimeError);
-    assert!(e.message.contains("42"), "mesaj: {}", e.message);
+    assert!(e.message.contains("42"), "message: {}", e.message);
     rt_err("return pairs([1])", ErrorKind::ValueError);
     rt_err("return len(5)", ErrorKind::TypeError);
     rt_err("return typeof()", ErrorKind::TypeError);
@@ -414,11 +414,11 @@ fn top_level_return_and_implicit_nil() {
     assert_eq!(eval_str("var x = 1"), "nil");
     assert_eq!(eval_str(""), "nil");
     assert_eq!(eval_str("return"), "nil");
-    assert_eq!(eval_str("return [1, 2]").starts_with('<'), true); // Table gösterimi
+    assert_eq!(eval_str("return [1, 2]").starts_with('<'), true); // Table representation
 }
 
 // ----------------------------------------------------------------------
-// temp(okuma, yazma)
+// temp(read, write)
 // ----------------------------------------------------------------------
 
 #[test]
@@ -430,10 +430,10 @@ var second = a
 a = "B"
 return first + second + a
 "#;
-    // `a = "B"` write kotasını tüketir; son okuma (`a`) write sonrası 0 ise hata verir.
-    // Burada read 2 -> 0, write 1 -> 0 olduğu için son `a` TempExpiredError üretmelidir.
+        // `a = "B"` consumes the write quota; the last read (`a`) errors if write is 0 afterwards.
+    // Here read 2 -> 0 and write 1 -> 0, so the final `a` must raise TempExpiredError.
     let e = run_err(src);
-    assert_eq!(e.kind, ErrorKind::TempExpiredError, "hata: {}", e);
+    assert_eq!(e.kind, ErrorKind::TempExpiredError, "error: {}", e);
 
     let src = r#"
 temp(2, 1) var a = "A"
@@ -454,7 +454,7 @@ return a
 "#;
     let e = run_err(src);
     assert_eq!(e.kind, ErrorKind::TempExpiredError);
-    assert_eq!(e.line, Some(4), "satir: {:?}", e.line);
+    assert_eq!(e.line, Some(4), "line: {:?}", e.line);
 }
 
 #[test]
@@ -482,12 +482,12 @@ fn temp_left_reports_remaining_quota() {
         eval_str("temp(_, _) var a = 0\nvar L = temp.left(a)\nreturn toString(L.read) + \":\" + toString(L.write)"),
         "nil:nil"
     );
-    // temp.left hak tüketmez.
+    // temp.left does not consume quota.
     assert_eq!(
         eval_str("temp(1, 1) var a = 7\ntemp.left(a)\ntemp.left(a).read\nreturn a"),
         "7"
     );
-    // Birden çok temp.left aynı değeri raporlar.
+    // Multiple temp.left calls report the same value.
     assert_eq!(
         eval_str("temp(2, 0) val a = 1\nvar L1 = temp.left(a)\nvar L2 = temp.left(a)\nreturn toString(L1.read) + toString(L2.read)"),
         "22"
@@ -501,7 +501,7 @@ fn temp_lock_set_add() {
         eval_str("temp(2, 3) var a = 1\ntemp.lock(a)\nvar L = temp.left(a)\nreturn toString(L.read) + \":\" + toString(L.write)"),
         "0:0"
     );
-    // set -> hakları baştan ayarlar, tükenmiş değişkeni canlandırır.
+    // set -> resets quotas and revives an exhausted variable.
     let src = r#"
 temp(1, 0) var a = 5
 temp.lock(a)
@@ -513,7 +513,7 @@ return toString(x) + ":" + toString(L.read) + ":" + toString(L.write)
 "#;
     assert_eq!(eval_str(src), "7:1:0");
 
-    // add -> ekler/çıkarır, alt sınır 0; `_` tarafı değiştirmez.
+    // add -> adds/subtracts with a lower bound of 0; `_` leaves that side unchanged.
     let src = r#"
 temp(2, 1) var a = 0
 temp.add(a, 1, 2)
@@ -526,7 +526,7 @@ return toString(L1.read) + ":" + toString(L1.write) + "|" + toString(L2.read) + 
 "#;
     assert_eq!(eval_str(src), "3:3|0:0|0:5");
 
-    // Sınırsız tarafta add onu sınırsız bırakır.
+    // On an unlimited side, add leaves it unlimited.
     let src = r#"
 temp(_, 2) var a = 0
 temp.add(a, 5, 1)
@@ -540,12 +540,12 @@ return toString(L.read) + ":" + toString(L.write)
 fn temp_val_cannot_be_written() {
     rt_err("temp(1, 0) val a = \"A\"\na = \"B\"\nreturn a", ErrorKind::MutabilityError);
     rt_err("temp(1, 0) val a = \"A\"\na++\nreturn a", ErrorKind::MutabilityError);
-    // set ile yazma kotası vermek de yasak.
+    // Granting write quota via set is also forbidden.
     rt_err(
         "temp(1, 0) val a = \"A\"\ntemp.set(a, 1, 1)",
         ErrorKind::MutabilityError,
     );
-    // add ile yazma kotası artırmak yasak; azaltmak serbest.
+    // Increasing write quota via add is forbidden; decreasing it is allowed.
     rt_err(
         "temp(1, 0) val a = \"A\"\ntemp.add(a, 0, 1)",
         ErrorKind::MutabilityError,
@@ -558,7 +558,7 @@ fn temp_val_cannot_be_written() {
 
 #[test]
 fn temp_compound_assignment_and_update_cost() {
-    // `n += 5` bir okuma + bir yazma tüketir.
+    // `n += 5` consumes one read + one write.
     let src = r#"
 temp(5, 1) var n = 10
 n += 5
@@ -566,7 +566,7 @@ return toString(n) + ":" + toString(temp.left(n).read) + ":" + toString(temp.lef
 "#;
     assert_eq!(eval_str(src), "15:3:0");
 
-    // `n++` bir okuma + bir yazma tüketir.
+    // `n++` consumes one read + one write.
     let src = r#"
 temp(2, 2) var n = 1
 n++
@@ -574,7 +574,7 @@ return toString(n) + ":" + toString(temp.left(n).read) + ":" + toString(temp.lef
 "#;
     assert_eq!(eval_str(src), "2:0:1");
 
-    // Yazma kotası bitmişse `n++` TempExpiredError üretir.
+    // If write quota is exhausted, `n++` raises TempExpiredError.
     let src = r#"
 temp(5, 0) var n = 1
 n++
@@ -624,7 +624,7 @@ try {
 } catch err {
     return err.kind + ":" + typeof(err.message)
 }
-return "yakalanmadi"
+return "not caught"
 "#;
     assert_eq!(eval_str(src), "TempExpiredError:String");
 
@@ -635,7 +635,7 @@ try {
 } catch err {
     return err.kind
 }
-return "yakalanmadi"
+return "not caught"
 "#;
     assert_eq!(eval_str(src), "TempExpiredError");
 }
@@ -644,25 +644,25 @@ return "yakalanmadi"
 fn temp_non_temp_target_is_temp_error() {
     rt_err("var x = 1\ntemp.left(x)", ErrorKind::TempError);
     rt_err("val x = 1\ntemp.lock(x)", ErrorKind::TempError);
-    rt_err("temp.left(yok)", ErrorKind::TempError);
+    rt_err("temp.left(absent)", ErrorKind::TempError);
     rt_err("temp.set(1, 1, 1)", ErrorKind::TempError);
 }
 
 #[test]
 fn temp_in_nested_scope_and_shadowing() {
-    // İç kapsamdaki gölgeleme dıştaki temp'i etkilemez.
+    // Shadowing in an inner scope does not affect the outer temp.
     let src = r#"
-temp(1, 1) var t = "dis"
+temp(1, 1) var t = "outer"
 if true {
-    var t = "ic"
+    var t = "inner"
     print(t)
 }
 return t
 "#;
-    assert_eq!(eval_str(src), "dis");
-    assert_eq!(printed(src), vec!["ic"]);
+    assert_eq!(eval_str(src), "outer");
+    assert_eq!(printed(src), vec!["inner"]);
 
-    // Döngü içindeki temp her turda yeniden başlar (local slot).
+    // A temp inside a loop restarts each iteration (local slot).
     let src = r#"
 var total = 0
 for i = 0, i < 3, i++ {
@@ -675,7 +675,7 @@ return total
 }
 
 // ----------------------------------------------------------------------
-// max_steps / adım sayacı
+// max_steps / step counter
 // ----------------------------------------------------------------------
 
 #[test]
@@ -683,13 +683,13 @@ fn max_steps_stops_infinite_loop() {
     let src = "var i = 0\nwhile true { i++ }";
     let (res, _host, stack_len) = run_with_steps(src, Some(200));
     let err = match res {
-        Ok(v) => panic!("adim limiti hatasi bekleniyordu, basarili: {:?}", v),
+        Ok(v) => panic!("expected step limit error, but succeeded: {:?}", v),
         Err(e) => e,
     };
     assert_eq!(err.kind, ErrorKind::RuntimeError);
-    assert!(err.message.contains("adim limiti"), "mesaj: {}", err.message);
-    assert!(err.message.contains("200"), "mesaj: {}", err.message);
-    assert_eq!(stack_len, 0, "hata sonrasi yigin bos olmali");
+    assert!(err.message.contains("step limit"), "message: {}", err.message);
+    assert!(err.message.contains("200"), "message: {}", err.message);
+    assert_eq!(stack_len, 0, "stack must be empty after an error");
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn max_steps_allows_finite_program() {
     let (res, _host, stack_len) = run_with_steps("var x = 1 + 2\nreturn x", Some(1000));
     match res {
         Ok(Value::Number(n)) => assert_eq!(n, 3.0),
-        other => panic!("beklenmeyen sonuc: {:?}", other),
+        other => panic!("unexpected result: {:?}", other),
     }
     assert_eq!(stack_len, 0);
 }
@@ -714,7 +714,7 @@ fn steps_counter_tracks_executed_opcodes() {
 }
 
 // ----------------------------------------------------------------------
-// Disassembly (kütüphane düzeyi)
+// Disassembly (library level)
 // ----------------------------------------------------------------------
 
 #[test]
@@ -723,19 +723,19 @@ fn disasm_contains_expected_fields() {
     assert!(text.contains("CONST"), "disasm:\n{}", text);
     assert!(text.contains("ADD"), "disasm:\n{}", text);
     assert!(text.contains("CALL"), "disasm:\n{}", text);
-    // Başlıktan sonraki her satır 4 haneli sıralı opcode indeksiyle başlar.
+    // Every line after the header starts with a 4-digit sequential opcode index.
     let mut lines = text.lines();
     assert!(lines.next().unwrap_or("").starts_with("=="));
     for (i, line) in lines.enumerate() {
         let expected = format!("{:04}  ", i);
         assert!(
             line.starts_with(&expected),
-            "satir {} indeksle baslamali: {:?}",
+            "line {} must start with the index: {:?}",
             i,
             line
         );
     }
-    // Satır:sütun bilgisi bulunur.
+    // Line:column info is present.
     assert!(text.contains("; 1:9"), "disasm:\n{}", text);
     assert!(text.contains("; 2:1"), "disasm:\n{}", text);
 }
@@ -747,7 +747,7 @@ var i = 0
 while i < 3 {
     i++
 }
-if i == 3 { print("uc") } else { print("diger") }
+if i == 3 { print("three") } else { print("other") }
 switch i {
     case 3 { print("a") }
     default { print("b") }
@@ -757,7 +757,7 @@ switch i {
     let len = proto.chunk.code.len();
     let text = lull_core::disasm(src, "test.lull").unwrap();
     assert!(text.contains("JUMP"), "disasm:\n{}", text);
-    // Tüm atlama operandları `code.len()` sınırında (dahil) olmalı.
+    // All jump operands must be within `code.len()` (inclusive).
     for (ip, op) in proto.chunk.code.iter().enumerate() {
         let target = match op {
             lull_core::OpCode::Jump(t)
@@ -769,8 +769,8 @@ switch i {
             _ => None,
         };
         if let Some(t) = target {
-            assert!(t <= len, "ip {} atlama hedefi {} > code.len() {}", ip, t, len);
-            assert_ne!(t as u32, u32::MAX, "ip {} yamalanmamis atlama", ip);
+            assert!(t <= len, "ip {} jump target {} > code.len() {}", ip, t, len);
+            assert_ne!(t as u32, u32::MAX, "ip {} unpatched jump", ip);
         }
     }
 }
