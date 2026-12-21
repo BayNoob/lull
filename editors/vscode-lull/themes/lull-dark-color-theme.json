@@ -1,0 +1,85 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "lull Dark",
+  "type": "dark",
+  "colors": {
+    "editor.background": "#10141c",
+    "editor.foreground": "#d6deeb",
+    "editorLineNumber.foreground": "#4b5875",
+    "editorLineNumber.activeForeground": "#a5b4d4",
+    "editor.selectionBackground": "#2a3a5c",
+    "editor.lineHighlightBackground": "#161c28",
+    "editorCursor.foreground": "#7aa2f7",
+    "sideBar.background": "#0c1017",
+    "activityBar.background": "#0a0d13",
+    "statusBar.background": "#0c1017",
+    "titleBar.activeBackground": "#0c1017"
+  },
+  "tokenColors": [
+    {
+      "name": "Yorumlar",
+      "scope": ["comment", "punctuation.definition.comment"],
+      "settings": { "foreground": "#5c6a82", "fontStyle": "italic" }
+    },
+    {
+      "name": "String",
+      "scope": ["string", "constant.character.escape"],
+      "settings": { "foreground": "#9ece6a" }
+    },
+    {
+      "name": "Sayi",
+      "scope": ["constant.numeric"],
+      "settings": { "foreground": "#ff9e64" }
+    },
+    {
+      "name": "Kontrol anahtar kelimeleri",
+      "scope": ["keyword.control", "keyword.operator.word", "keyword.other"],
+      "settings": { "foreground": "#bb9af7" }
+    },
+    {
+      "name": "Bildirim anahtar kelimeleri",
+      "scope": ["storage.type", "storage.modifier"],
+      "settings": { "foreground": "#7aa2f7" }
+    },
+    {
+      "name": "Tipler",
+      "scope": ["support.type"],
+      "settings": { "foreground": "#2ac3de" }
+    },
+    {
+      "name": "Sabitler",
+      "scope": ["constant.language"],
+      "settings": { "foreground": "#f7768e", "fontStyle": "bold" }
+    },
+    {
+      "name": "Yerlesik fonksiyonlar",
+      "scope": ["support.function.builtin"],
+      "settings": { "foreground": "#e0af68" }
+    },
+    {
+      "name": "Fonksiyon adlari",
+      "scope": ["entity.name.function"],
+      "settings": { "foreground": "#7dcfff" }
+    },
+    {
+      "name": "self",
+      "scope": ["variable.language.self"],
+      "settings": { "foreground": "#f7768e", "fontStyle": "italic" }
+    },
+    {
+      "name": "Ozellik erisimi",
+      "scope": ["variable.other.property"],
+      "settings": { "foreground": "#c0caf5" }
+    },
+    {
+      "name": "Operatorler",
+      "scope": ["keyword.operator"],
+      "settings": { "foreground": "#89ddff" }
+    },
+    {
+      "name": "Noktalama",
+      "scope": ["punctuation.separator", "punctuation.accessor", "punctuation.section"],
+      "settings": { "foreground": "#9aa5ce" }
+    }
+  ]
+}

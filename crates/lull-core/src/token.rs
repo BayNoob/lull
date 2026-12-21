@@ -1,0 +1,210 @@
+//! `lull` token türleri.
+
+use std::fmt;
+
+/// Lexer'ın ürettiği tek bir token.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    pub kind: TokenKind,
+    /// 1 tabanlı satır.
+    pub line: u32,
+    /// 1 tabanlı sütun.
+    pub col: u32,
+    /// Bu tokendan önce en az bir satır sonu (veya dosya başı) var mı?
+    pub newline_before: bool,
+}
+
+impl Token {
+    pub fn new(kind: TokenKind, line: u32, col: u32, newline_before: bool) -> Self {
+        Self {
+            kind,
+            line,
+            col,
+            newline_before,
+        }
+    }
+
+    /// Aynı varyant mı? (payload'lı token'lar için `discriminant` karşılaştırması.)
+    pub fn is_variant(&self, other: &TokenKind) -> bool {
+        std::mem::discriminant(&self.kind) == std::mem::discriminant(other)
+    }
+}
+
+impl TokenKind {
+    /// İki token türünün varyantı aynı mı?
+    pub fn same_variant(&self, other: &TokenKind) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+}
+
+/// Token türleri.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TokenKind {
+    // --- Literaller ---
+    Number(f64),
+    String(String),
+    Ident(String),
+
+    // --- Anahtar kelimeler ---
+    Var,
+    Val,
+    Temp,
+    Local,
+    Private,
+    Global,
+    Public,
+    Function,
+    Return,
+    If,
+    Elseif,
+    Else,
+    Then,
+    While,
+    For,
+    In,
+    Do,
+    Loop,
+    Repeat,
+    Until,
+    Switch,
+    Case,
+    Default,
+    Break,
+    Continue,
+    Try,
+    Catch,
+    Class,
+    And,
+    Or,
+    Not,
+    True,
+    False,
+    Nil,
+    Import,
+
+    // --- Noktalama / operatörler ---
+    Dot,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+    Comma,
+    Colon,
+    Semicolon,
+    Question,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Caret,
+    Eq,
+    EqEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    CaretEq,
+    PlusPlus,
+    MinusMinus,
+    Eof,
+}
+
+impl TokenKind {
+    /// İnsan-okur mnemonic (disassembler / test / hata mesajları için).
+    pub fn mnemonic(&self) -> String {
+        match self {
+            TokenKind::Number(n) => format!("Number({})", n),
+            TokenKind::String(s) => format!("String({:?})", s),
+            TokenKind::Ident(s) => format!("Ident({})", s),
+            TokenKind::Var => "var".into(),
+            TokenKind::Val => "val".into(),
+            TokenKind::Temp => "temp".into(),
+            TokenKind::Local => "local".into(),
+            TokenKind::Private => "private".into(),
+            TokenKind::Global => "global".into(),
+            TokenKind::Public => "public".into(),
+            TokenKind::Function => "function".into(),
+            TokenKind::Return => "return".into(),
+            TokenKind::If => "if".into(),
+            TokenKind::Elseif => "elseif".into(),
+            TokenKind::Else => "else".into(),
+            TokenKind::Then => "then".into(),
+            TokenKind::While => "while".into(),
+            TokenKind::For => "for".into(),
+            TokenKind::In => "in".into(),
+            TokenKind::Do => "do".into(),
+            TokenKind::Loop => "loop".into(),
+            TokenKind::Repeat => "repeat".into(),
+            TokenKind::Until => "until".into(),
+            TokenKind::Switch => "switch".into(),
+            TokenKind::Case => "case".into(),
+            TokenKind::Default => "default".into(),
+            TokenKind::Break => "break".into(),
+            TokenKind::Continue => "continue".into(),
+            TokenKind::Try => "try".into(),
+            TokenKind::Catch => "catch".into(),
+            TokenKind::Class => "class".into(),
+            TokenKind::And => "and".into(),
+            TokenKind::Or => "or".into(),
+            TokenKind::Not => "not".into(),
+            TokenKind::True => "true".into(),
+            TokenKind::False => "false".into(),
+            TokenKind::Nil => "nil".into(),
+            TokenKind::Import => "import".into(),
+            TokenKind::Dot => ".".into(),
+            TokenKind::LParen => "(".into(),
+            TokenKind::RParen => ")".into(),
+            TokenKind::LBracket => "[".into(),
+            TokenKind::RBracket => "]".into(),
+            TokenKind::LBrace => "{".into(),
+            TokenKind::RBrace => "}".into(),
+            TokenKind::Comma => ",".into(),
+            TokenKind::Colon => ":".into(),
+            TokenKind::Semicolon => ";".into(),
+            TokenKind::Question => "?".into(),
+            TokenKind::Plus => "+".into(),
+            TokenKind::Minus => "-".into(),
+            TokenKind::Star => "*".into(),
+            TokenKind::Slash => "/".into(),
+            TokenKind::Percent => "%".into(),
+            TokenKind::Caret => "^".into(),
+            TokenKind::Eq => "=".into(),
+            TokenKind::EqEq => "==".into(),
+            TokenKind::Ne => "!=".into(),
+            TokenKind::Lt => "<".into(),
+            TokenKind::Le => "<=".into(),
+            TokenKind::Gt => ">".into(),
+            TokenKind::Ge => ">=".into(),
+            TokenKind::PlusEq => "+=".into(),
+            TokenKind::MinusEq => "-=".into(),
+            TokenKind::StarEq => "*=".into(),
+            TokenKind::SlashEq => "/=".into(),
+            TokenKind::PercentEq => "%=".into(),
+            TokenKind::CaretEq => "^=".into(),
+            TokenKind::PlusPlus => "++".into(),
+            TokenKind::MinusMinus => "--".into(),
+            TokenKind::Eof => "<eof>".into(),
+        }
+    }
+}
+
+impl fmt::Display for TokenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.mnemonic())
+    }
+}
+
+impl fmt::Display for Token {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({}:{})", self.kind.mnemonic(), self.line, self.col)
+    }
+}

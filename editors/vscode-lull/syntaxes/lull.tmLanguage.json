@@ -1,0 +1,167 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "lull",
+  "scopeName": "source.lull",
+  "fileTypes": ["lull"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#temp-helpers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#constants" },
+    { "include": "#builtins" },
+    { "include": "#self" },
+    { "include": "#property-access" },
+    { "include": "#function-calls" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.lull",
+          "begin": "#\\[\\[",
+          "end": "\\]\\]"
+        },
+        {
+          "name": "comment.line.number-sign.lull",
+          "match": "#(?!\\[\\[).*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.lull",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.lull",
+              "match": "\\\\[ntr\"\\\\]"
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.lull",
+          "match": "\\b\\d+(?:\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.lull",
+          "match": "\\b(?:if|elseif|else|then|while|do|for|in|repeat|until|loop|switch|case|default|break|continue|try|catch|return)\\b"
+        },
+        {
+          "name": "storage.type.lull",
+          "match": "\\b(?:var|val|function|class)\\b"
+        },
+        {
+          "name": "storage.modifier.lull",
+          "match": "\\b(?:local|private|global|public)\\b"
+        },
+        {
+          "name": "keyword.operator.word.lull",
+          "match": "\\b(?:and|or|not)\\b"
+        },
+        {
+          "name": "keyword.other.temp.lull",
+          "match": "\\btemp\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.lull",
+          "match": "\\b(?:Number|String|Boolean|Table|Function|Class|Instance|Thread|Channel|Any|Nil)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.lull",
+          "match": "\\b(?:true|false|nil)\\b"
+        }
+      ]
+    },
+    "temp-helpers": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.temp.lull",
+          "match": "\\btemp\\.(?:left|set|add|lock)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.lull",
+          "match": "\\b(?:print|input|pairs|len|typeof|toString|toNumber|error|import)\\b"
+        },
+        {
+          "name": "support.function.builtin.lull",
+          "match": "\\b(?:time|task)\\.[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "self": {
+      "patterns": [
+        {
+          "name": "variable.language.self.lull",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "property-access": {
+      "patterns": [
+        {
+          "name": "variable.other.property.lull",
+          "match": "\\.[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "function-calls": {
+      "patterns": [
+        {
+          "name": "entity.name.function.lull",
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.lull",
+          "match": "==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|\\^=|\\+\\+|--|[+\\-*/%^=<>?:]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.separator.lull",
+          "match": "[,;]"
+        },
+        {
+          "name": "punctuation.accessor.lull",
+          "match": "\\."
+        },
+        {
+          "name": "punctuation.section.lull",
+          "match": "[{}\\[\\]()]"
+        }
+      ]
+    }
+  }
+}

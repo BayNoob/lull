@@ -1,0 +1,11 @@
+[package]
+name = "lull-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lib]
+name = "lull_core"
+path = "src/lib.rs"

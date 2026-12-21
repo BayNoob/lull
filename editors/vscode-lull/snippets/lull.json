@@ -1,0 +1,118 @@
+{
+  "Fonksiyon": {
+    "prefix": "fn",
+    "body": [
+      "${1|public,local|} function ${2:ad}(${3}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Fonksiyon tanimi"
+  },
+  "Sinif": {
+    "prefix": "class",
+    "body": [
+      "${1|public,local|} val ${2:Ad} = class {",
+      "    public var ${3:alan}: ${4:Number} = ${5:0}",
+      "",
+      "    public function init(${6}) {",
+      "        $0",
+      "    }",
+      "}"
+    ],
+    "description": "Sinif tanimi"
+  },
+  "For dongusu": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} = 0, ${1:i} < ${2:n}, ${1:i}++ {",
+      "    $0",
+      "}"
+    ],
+    "description": "For-c dongusu"
+  },
+  "For-in pairs": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:k}, ${2:v} in pairs(${3:tablo}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Tabloda pairs ile gezinme"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:kosul} {",
+      "    $0",
+      "}"
+    ],
+    "description": "If blogu"
+  },
+  "Elseif": {
+    "prefix": "elseif",
+    "body": [
+      "elseif ${1:kosul} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Elseif blogu"
+  },
+  "While dongusu": {
+    "prefix": "while",
+    "body": [
+      "while ${1:kosul} {",
+      "    $0",
+      "}"
+    ],
+    "description": "While dongusu"
+  },
+  "Loop gecikmeli": {
+    "prefix": "loopdelay",
+    "body": [
+      "loop(${1:1000}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Gecikmeli loop (mikrosaniye)"
+  },
+  "Repeat-until": {
+    "prefix": "repeat",
+    "body": [
+      "repeat {",
+      "    $0",
+      "} until ${1:kosul}"
+    ],
+    "description": "Repeat-until dongusu"
+  },
+  "Switch": {
+    "prefix": "switch",
+    "body": [
+      "switch ${1:deger} {",
+      "    case ${2:1} {",
+      "        $0",
+      "    }",
+      "    default {",
+      "    }",
+      "}"
+    ],
+    "description": "Switch blogu"
+  },
+  "Try-catch": {
+    "prefix": "try",
+    "body": [
+      "try {",
+      "    $0",
+      "} catch ${1:err} {",
+      "    print(${1:err}.kind + \": \" + ${1:err}.message)",
+      "}"
+    ],
+    "description": "Try-catch blogu"
+  },
+  "Temp degisken": {
+    "prefix": "tempvar",
+    "body": [
+      "temp(${1:okuma}, ${2:yazma}) var ${3:ad} = ${4:deger}"
+    ],
+    "description": "Kotali temp degisken"
+  }
+}

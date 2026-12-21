@@ -1,0 +1,12 @@
+[package]
+name = "lull-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lull"
+path = "src/main.rs"
+
+[dependencies]
+lull-core = { path = "../lull-core" }

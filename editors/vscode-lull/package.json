@@ -1,0 +1,62 @@
+{
+  "name": "lull",
+  "displayName": "lull",
+  "description": "lull (.lull) dili icin sozdizimi renklendirme, otomatik tamamlama, hover, snippet'ler ve renk temasi.",
+  "version": "0.2.0",
+  "publisher": "lull-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:lull"
+  ],
+  "scripts": {
+    "test": "node test/core.test.js"
+  },
+  "categories": [
+    "Programming Languages",
+    "Themes",
+    "Snippets"
+  ],
+  "keywords": [
+    "lull",
+    "lull-lang"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lull",
+        "aliases": [
+          "lull",
+          "Lull"
+        ],
+        "extensions": [
+          ".lull"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lull",
+        "scopeName": "source.lull",
+        "path": "./syntaxes/lull.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "lull",
+        "path": "./snippets/lull.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "lull Dark",
+        "uiTheme": "vs-dark",
+        "path": "./themes/lull-dark-color-theme.json"
+      }
+    ]
+  }
+}

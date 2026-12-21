@@ -1,0 +1,468 @@
+//! `lull` v0.1 yerleşik fonksiyonları ve metotları (Faz 3 kapsamı).
+//!
+//! Global builtins: `print`, `input`, `typeof`, `toString`, `toNumber`, `len`,
+//! `error`, `pairs`, `time` (tablo), `task` (tablo).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use crate::error::{ErrorKind, LullError};
+use crate::table::Table;
+use crate::value::{
+    type_error, BoundNative, GlobalEnv, MethodKind, NativeCtx, NativeFunction, Value,
+};
+
+fn arity_err(name: &str, expected: &str, got: usize) -> LullError {
+    LullError::new(
+        ErrorKind::TypeError,
+        format!(
+            "{} {} arguman bekler, verilen: {}",
+            name, expected, got
+        ),
+    )
+}
+
+/// Tüm global builtins'i isimden çağrılabilir biçimde döndürür.
+pub fn builtins() -> HashMap<Arc<str>, Arc<NativeFunction>> {
+    let mut map: HashMap<Arc<str>, Arc<NativeFunction>> = HashMap::new();
+
+    let mut add = |name: &str,
+                   func: fn(&mut NativeCtx, &[Value]) -> Result<Value, LullError>| {
+        let nf = Arc::new(NativeFunction::new(name, func));
+        map.insert(Arc::from(name), nf);
+    };
+
+    add("print", builtin_print);
+    add("input", builtin_input);
+    add("typeof", builtin_typeof);
+    add("toString", builtin_to_string);
+    add("toNumber", builtin_to_number);
+    add("len", builtin_len);
+    add("error", builtin_error);
+    add("pairs", builtin_pairs);
+
+    map
+}
+
+/// `time` / `task` gibi tablo biçimli yerleşik global. VM, global çözümlemede
+/// (kayıtlı native'lerin ardından) bunu çağırır.
+pub fn builtin_table(name: &str) -> Option<Value> {
+    match name {
+        "time" => Some(make_time_table()),
+        "task" => Some(make_task_table()),
+        _ => None,
+    }
+}
+
+fn make_time_table() -> Value {
+    table_from_members(&[
+        ("sleep", "sleep", builtin_time_sleep),
+        ("wait", "wait", builtin_time_wait),
+        ("clock", "clock", builtin_time_clock),
+        ("os", "os", builtin_time_os),
+        ("date", "date", builtin_time_date),
+    ])
+}
+
+fn make_task_table() -> Value {
+    table_from_members(&[
+        ("spawn", "spawn", builtin_task_spawn),
+        ("thread", "thread", builtin_task_spawn),
+        ("channel", "channel", builtin_task_channel),
+    ])
+}
+
+fn table_from_members(
+    members: &[(&str, &str, fn(&mut NativeCtx, &[Value]) -> Result<Value, LullError>)],
+) -> Value {
+    let mut table = Table::new();
+    for (key, name, func) in members {
+        let nf = Arc::new(NativeFunction::new(*name, *func));
+        let _ = table.set(Value::from_str(key), Value::Native(nf));
+    }
+    Value::Table(Rc::new(RefCell::new(table)))
+}
+
+fn builtin_print(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    let parts: Vec<String> = args.iter().map(|v| v.to_display_string()).collect();
+    ctx.host.print(&parts.join(" "));
+    Ok(Value::Nil)
+}
+
+fn builtin_input(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    let prompt: &str = match args.len() {
+        0 => "",
+        1 => match &args[0] {
+            Value::String(s) => s,
+            other => return Err(type_error("String", other)),
+        },
+        n => return Err(arity_err("input", "0 veya 1", n)),
+    };
+    match ctx.host.input(prompt) {
+        Ok(s) => Ok(Value::from_string(s)),
+        Err(e) => Err(LullError::new(
+            ErrorKind::RuntimeError,
+            format!("input hatasi: {}", e),
+        )),
+    }
+}
+
+fn builtin_typeof(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err("typeof", "tam olarak 1", args.len()));
+    }
+    Ok(Value::from_str(args[0].type_name()))
+}
+
+fn builtin_to_string(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err("toString", "tam olarak 1", args.len()));
+    }
+    Ok(Value::from_string(args[0].to_display_string()))
+}
+
+fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err("toNumber", "tam olarak 1", args.len()));
+    }
+    match &args[0] {
+        Value::Number(n) => Ok(Value::Number(*n)),
+        Value::String(s) => match s.parse::<f64>() {
+            Ok(n) => Ok(Value::Number(n)),
+            Err(_) => Ok(Value::Nil),
+        },
+        Value::Bool(b) => Ok(Value::Number(if *b { 1.0 } else { 0.0 })),
+        other => Err(LullError::new(
+            ErrorKind::TypeError,
+            format!(
+                "toNumber argumani Number, String veya Boolean olmalidir, bulunan: {}",
+                other.type_name()
+            ),
+        )),
+    }
+}
+
+fn builtin_len(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err("len", "tam olarak 1", args.len()));
+    }
+    match &args[0] {
+        Value::String(s) => Ok(Value::Number(s.chars().count() as f64)),
+        Value::Table(t) => Ok(Value::Number(t.borrow().len() as f64)),
+        other => Err(type_error("String veya Table", other)),
+    }
+}
+
+fn builtin_error(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err("error", "tam olarak 1", args.len()));
+    }
+    Err(LullError::new(
+        ErrorKind::RuntimeError,
+        args[0].to_display_string(),
+    ))
+}
+
+fn builtin_pairs(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if args.len() == 1 && !matches!(args[0], Value::Table(_)) {
+        return Err(type_error("Table", &args[0]));
+    }
+    Err(LullError::new(
+        ErrorKind::ValueError,
+        "pairs yalnizca 'for k, v in pairs(tablo)' icinde kullanilabilir",
+    ))
+}
+
+// ----------------------------------------------------------------------
+// time
+// ----------------------------------------------------------------------
+
+fn sleep_arg(name: &str, args: &[Value]) -> Result<f64, LullError> {
+    if args.len() != 1 {
+        return Err(arity_err(name, "tam olarak 1", args.len()));
+    }
+    let Value::Number(n) = &args[0] else {
+        return Err(type_error("Number", &args[0]));
+    };
+    if n.is_nan() || n.is_infinite() || *n < 0.0 {
+        return Err(LullError::new(
+            ErrorKind::ValueError,
+            format!("time.{} suresi negatif olamaz: {}", name, n),
+        ));
+    }
+    Ok(*n)
+}
+
+fn builtin_time_sleep(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    let secs = sleep_arg("sleep", args)?;
+    ctx.host.sleep_secs(secs);
+    Ok(Value::Nil)
+}
+
+fn builtin_time_wait(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    let secs = sleep_arg("wait", args)?;
+    let start = ctx.host.clock_secs();
+    ctx.host.sleep_secs(secs);
+    let elapsed = ctx.host.clock_secs() - start;
+    Ok(Value::Number(elapsed))
+}
+
+fn builtin_time_clock(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if !args.is_empty() {
+        return Err(arity_err("clock", "tam olarak 0", args.len()));
+    }
+    Ok(Value::Number(ctx.host.clock_secs()))
+}
+
+fn builtin_time_os(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if !args.is_empty() {
+        return Err(arity_err("os", "tam olarak 0", args.len()));
+    }
+    // Derleme zamanı sabiti; OS çağrısı/IO değildir.
+    Ok(Value::from_str(std::env::consts::OS))
+}
+
+fn builtin_time_date(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    match args.len() {
+        0 => Ok(Value::from_string(ctx.host.format_date(None))),
+        1 => match &args[0] {
+            Value::String(s) => Ok(Value::from_string(ctx.host.format_date(Some(s)))),
+            other => Err(type_error("String", other)),
+        },
+        n => Err(arity_err("date", "0 veya 1", n)),
+    }
+}
+
+// ----------------------------------------------------------------------
+// task
+// ----------------------------------------------------------------------
+
+fn builtin_task_spawn(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    let Some(factory) = ctx.thread_factory.clone() else {
+        return Err(LullError::new(
+            ErrorKind::RuntimeError,
+            "task bu baglamda kullanilamaz",
+        ));
+    };
+    if args.is_empty() {
+        return Err(LullError::new(
+            ErrorKind::TypeError,
+            "task fonksiyonu en az 1 arguman bekler (fonksiyon)",
+        ));
+    }
+    factory(&args[0], &args[1..])
+}
+
+fn builtin_task_channel(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    if !args.is_empty() {
+        return Err(arity_err("channel", "tam olarak 0", args.len()));
+    }
+    Ok(crate::task::new_channel())
+}
+
+/// Bir değerin `.isim` üyesi yerleşik metot mu? Tablo için metot önceliklidir;
+/// raw key erişimi çağıranın (VM) sorumluluğundadır.
+pub fn builtin_member(receiver: &Value, name: &str) -> Option<Value> {
+    let method = match (receiver, name) {
+        (Value::String(_), "len") => MethodKind::StrLen,
+        (Value::String(_), "upper") => MethodKind::StrUpper,
+        (Value::String(_), "lower") => MethodKind::StrLower,
+        (Value::String(_), "trim") => MethodKind::StrTrim,
+        (Value::String(_), "contains") => MethodKind::StrContains,
+        (Value::Number(_), "toString") => MethodKind::NumToString,
+        (Value::Number(_), "floor") => MethodKind::NumFloor,
+        (Value::Number(_), "ceil") => MethodKind::NumCeil,
+        (Value::Number(_), "abs") => MethodKind::NumAbs,
+        (Value::Table(_), "len") => MethodKind::TblLen,
+        (Value::Table(_), "push") => MethodKind::TblPush,
+        (Value::Table(_), "pop") => MethodKind::TblPop,
+        (Value::Table(_), "hasKey") => MethodKind::TblHasKey,
+        (Value::Table(_), "remove") => MethodKind::TblRemove,
+        (Value::Channel(_), "send") => MethodKind::ChannelSend,
+        (Value::Channel(_), "recv") => MethodKind::ChannelRecv,
+        (Value::Channel(_), "tryRecv") => MethodKind::ChannelTryRecv,
+        (Value::Thread(_), "start") => MethodKind::ThreadStart,
+        (Value::Thread(_), "join") => MethodKind::ThreadJoin,
+        (Value::Thread(_), "cancel") => MethodKind::ThreadCancel,
+        (Value::Thread(_), "status") => MethodKind::ThreadStatus,
+        _ => return None,
+    };
+    Some(Value::BoundNative(Rc::new(BoundNative {
+        receiver: receiver.clone(),
+        method,
+    })))
+}
+
+/// `BoundNative` çağrısını yürütür.
+pub fn call_method(
+    _ctx: &mut NativeCtx,
+    receiver: &Value,
+    method: MethodKind,
+    args: &[Value],
+) -> Result<Value, LullError> {
+    let expected = match method {
+        MethodKind::StrLen
+        | MethodKind::StrUpper
+        | MethodKind::StrLower
+        | MethodKind::StrTrim
+        | MethodKind::NumToString
+        | MethodKind::NumFloor
+        | MethodKind::NumCeil
+        | MethodKind::NumAbs
+        | MethodKind::TblLen
+        | MethodKind::TblPop
+        | MethodKind::ChannelRecv
+        | MethodKind::ChannelTryRecv
+        | MethodKind::ThreadStart
+        | MethodKind::ThreadJoin
+        | MethodKind::ThreadCancel
+        | MethodKind::ThreadStatus => 0,
+        MethodKind::StrContains
+        | MethodKind::TblPush
+        | MethodKind::TblHasKey
+        | MethodKind::TblRemove
+        | MethodKind::ChannelSend => 1,
+    };
+    if args.len() != expected {
+        return Err(arity_err(method.name(), &format!("tam olarak {}", expected), args.len()));
+    }
+
+    match method {
+        MethodKind::StrLen => {
+            let Value::String(s) = receiver else {
+                return Err(type_error("String", receiver));
+            };
+            Ok(Value::Number(s.chars().count() as f64))
+        }
+        MethodKind::StrUpper => {
+            let Value::String(s) = receiver else {
+                return Err(type_error("String", receiver));
+            };
+            Ok(Value::String(Rc::from(s.to_uppercase().as_str())))
+        }
+        MethodKind::StrLower => {
+            let Value::String(s) = receiver else {
+                return Err(type_error("String", receiver));
+            };
+            Ok(Value::String(Rc::from(s.to_lowercase().as_str())))
+        }
+        MethodKind::StrTrim => {
+            let Value::String(s) = receiver else {
+                return Err(type_error("String", receiver));
+            };
+            Ok(Value::String(Rc::from(s.trim())))
+        }
+        MethodKind::StrContains => {
+            let Value::String(s) = receiver else {
+                return Err(type_error("String", receiver));
+            };
+            let Value::String(needle) = &args[0] else {
+                return Err(type_error("String", &args[0]));
+            };
+            Ok(Value::Bool(s.contains(&**needle)))
+        }
+        MethodKind::NumToString => {
+            let Value::Number(n) = receiver else {
+                return Err(type_error("Number", receiver));
+            };
+            Ok(Value::from_string(crate::value::format_number(*n)))
+        }
+        MethodKind::NumFloor => {
+            let Value::Number(n) = receiver else {
+                return Err(type_error("Number", receiver));
+            };
+            Ok(Value::Number(n.floor()))
+        }
+        MethodKind::NumCeil => {
+            let Value::Number(n) = receiver else {
+                return Err(type_error("Number", receiver));
+            };
+            Ok(Value::Number(n.ceil()))
+        }
+        MethodKind::NumAbs => {
+            let Value::Number(n) = receiver else {
+                return Err(type_error("Number", receiver));
+            };
+            Ok(Value::Number(n.abs()))
+        }
+        MethodKind::TblLen => {
+            let Value::Table(t) = receiver else {
+                return Err(type_error("Table", receiver));
+            };
+            Ok(Value::Number(t.borrow().len() as f64))
+        }
+        MethodKind::TblPush => {
+            let Value::Table(t) = receiver else {
+                return Err(type_error("Table", receiver));
+            };
+            t.borrow_mut().push(args[0].clone())?;
+            Ok(Value::Nil)
+        }
+        MethodKind::TblPop => {
+            let Value::Table(t) = receiver else {
+                return Err(type_error("Table", receiver));
+            };
+            Ok(t.borrow_mut().pop())
+        }
+        MethodKind::TblHasKey => {
+            let Value::Table(t) = receiver else {
+                return Err(type_error("Table", receiver));
+            };
+            Ok(Value::Bool(t.borrow().has(&args[0])?))
+        }
+        MethodKind::TblRemove => {
+            let Value::Table(t) = receiver else {
+                return Err(type_error("Table", receiver));
+            };
+            t.borrow_mut().remove(&args[0])
+        }
+        MethodKind::ChannelSend => {
+            let Value::Channel(ch) = receiver else {
+                return Err(type_error("Channel", receiver));
+            };
+            crate::task::channel_send(ch, &args[0])?;
+            Ok(Value::Nil)
+        }
+        MethodKind::ChannelRecv => {
+            let Value::Channel(ch) = receiver else {
+                return Err(type_error("Channel", receiver));
+            };
+            let env = Rc::new(RefCell::new(GlobalEnv::new()));
+            crate::task::channel_recv(ch, &env)
+        }
+        MethodKind::ChannelTryRecv => {
+            let Value::Channel(ch) = receiver else {
+                return Err(type_error("Channel", receiver));
+            };
+            let env = Rc::new(RefCell::new(GlobalEnv::new()));
+            crate::task::channel_try_recv(ch, &env)
+        }
+        MethodKind::ThreadStart => {
+            let Value::Thread(th) = receiver else {
+                return Err(type_error("Thread", receiver));
+            };
+            th.start()?;
+            Ok(Value::Nil)
+        }
+        MethodKind::ThreadJoin => {
+            let Value::Thread(th) = receiver else {
+                return Err(type_error("Thread", receiver));
+            };
+            th.join()
+        }
+        MethodKind::ThreadCancel => {
+            let Value::Thread(th) = receiver else {
+                return Err(type_error("Thread", receiver));
+            };
+            th.cancel()
+        }
+        MethodKind::ThreadStatus => {
+            let Value::Thread(th) = receiver else {
+                return Err(type_error("Thread", receiver));
+            };
+            Ok(Value::from_str(th.status()))
+        }
+    }
+}
