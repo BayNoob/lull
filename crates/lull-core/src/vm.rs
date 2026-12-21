@@ -30,12 +30,15 @@ pub struct TempState {
 pub struct CallFrame {
     pub proto: Arc<FunctionProto>,
     pub ip: usize,
+    /// Stack index of local slot 0 (parameters start here; for methods slot 0 is `self`).
     pub base: usize,
+    /// Stack length to truncate to before pushing the return value (the callee slot).
+    pub ret_base: usize,
     pub temps: Vec<TempState>,
     /// Global environment the frame belongs to (module/closure environment).
     pub env: Rc<RefCell<GlobalEnv>>,
-    /// Upvalue cells accessible in this frame.
-    pub upvalues: Vec<Rc<RefCell<Value>>>,
+    /// Upvalue cells accessible in this frame (shared with the closure, no per-call clone).
+    pub upvalues: Rc<[Rc<RefCell<Value>>]>,
     /// Active class identity while a method runs (private access control).
     pub class_ctx: Option<u64>,
 }
@@ -51,7 +54,8 @@ pub struct TryFrame {
 
 enum Step {
     Continue,
-    Return(Value),
+    /// The current frame returned; the result sits at the frame's `ret_base`.
+    Return,
 }
 
 /// Nested `run_until` outcome: was it a normal return, or an unwind to an outer
@@ -64,6 +68,38 @@ enum RunOutcome {
 enum ModuleState {
     Loading,
     Loaded(Value),
+}
+
+/// Direct-mapped monomorphic cache for `Instance` member resolution.
+const MEMBER_CACHE_LEN: usize = 64;
+
+#[derive(Clone)]
+enum MemberSlot {
+    Field {
+        index: usize,
+        is_public: bool,
+        is_val: bool,
+        type_tag: Option<TypeTag>,
+    },
+    Method {
+        closure: Rc<Closure>,
+        is_public: bool,
+    },
+}
+
+struct MemberCacheEntry {
+    class_id: u64,
+    /// Kept alive so the pointer identity used as part of the key stays unique.
+    name: Arc<str>,
+    slot: MemberSlot,
+}
+
+fn member_cache_index(class_id: u64, name: &Arc<str>) -> usize {
+    let p = Arc::as_ptr(name) as *const u8 as usize as u64;
+    let h = class_id
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (p >> 3).wrapping_mul(0x517C_C1B7_2722_0A95);
+    ((h ^ (h >> 29)) as usize) & (MEMBER_CACHE_LEN - 1)
 }
 
 /// Runtime virtual machine.
@@ -79,6 +115,7 @@ pub struct Vm {
     next_class_id: u64,
     cancel_flag: Option<Arc<AtomicBool>>,
     cancelled: bool,
+    member_cache: [Option<MemberCacheEntry>; MEMBER_CACHE_LEN],
 }
 
 impl Vm {
@@ -117,6 +154,7 @@ impl Vm {
             next_class_id: 1,
             cancel_flag: None,
             cancelled: false,
+            member_cache: std::array::from_fn(|_| None),
         }
     }
 
@@ -167,9 +205,10 @@ impl Vm {
             proto,
             ip: 0,
             base,
+            ret_base: base,
             temps,
             env,
-            upvalues: Vec::new(),
+            upvalues: Rc::from(Vec::new()),
             class_ctx: None,
         });
         match self.run_until(0)? {
@@ -187,7 +226,11 @@ impl Vm {
             ));
         };
         let target = self.frames.len();
-        self.push_closure_frame(&cl, args)?;
+        let ret_base = self.stack.len();
+        for a in args {
+            self.stack.push(a);
+        }
+        self.enter_closure_frame(&cl, ret_base, ret_base, self.stack.len() - ret_base)?;
         match self.run_until(target)? {
             RunOutcome::Returned(v) => Ok(v),
             RunOutcome::Unwound => Ok(Value::Nil),
@@ -248,19 +291,21 @@ impl Vm {
         Ok(t)
     }
 
+    /// Clones the `Arc<str>` handle of a string constant (refcount bump, no allocation).
     fn const_arc(&self, idx: u32) -> Result<Arc<str>, LullError> {
         let fi = self.cur_frame_idx();
-        self.frames[fi]
-            .proto
-            .chunk
-            .string_const(idx)
-            .map(|s| Arc::from(s))
-            .ok_or_else(|| self.rt("invalid constant index (internal error)"))
+        match self.frames[fi].proto.chunk.constants.get(idx as usize) {
+            Some(Constant::String(s)) => Ok(s.clone()),
+            _ => Err(self.rt("invalid constant index (internal error)")),
+        }
     }
 
     fn const_string(&self, idx: u32) -> Result<Rc<str>, LullError> {
-        let a = self.const_arc(idx)?;
-        Ok(Rc::from(&*a))
+        let fi = self.cur_frame_idx();
+        match self.frames[fi].proto.chunk.string_const(idx) {
+            Some(s) => Ok(Rc::from(s)),
+            None => Err(self.rt("invalid constant index (internal error)")),
+        }
     }
 
     fn cur_const(&self, idx: u32) -> Result<Constant, LullError> {
@@ -272,6 +317,37 @@ impl Vm {
             .get(idx as usize)
             .cloned()
             .ok_or_else(|| self.rt("invalid constant index (internal error)"))
+    }
+
+    /// Cooperative-cancellation and step-budget check. Runs only on loop
+    /// back-edges, calls, and `loop(...)` delays instead of every instruction.
+    /// On failure the VM is left clean and the error is returned directly
+    /// (it is never routed through `try` handlers).
+    fn tick(&mut self, fi: usize, ip: usize) -> Result<(), LullError> {
+        if let Some(flag) = &self.cancel_flag {
+            if flag.load(Ordering::SeqCst) {
+                self.cancelled = true;
+                self.cleanup_after_abort();
+                return Err(self.rt("thread was cancelled"));
+            }
+        }
+        if let Some(max) = self.max_steps {
+            if self.steps > max {
+                let frame = self.frames.get(fi).or_else(|| self.frames.last());
+                let (line, col) = frame
+                    .map(|f| f.proto.chunk.line_at(ip))
+                    .unwrap_or((0, 0));
+                let err = LullError::at(
+                    ErrorKind::RuntimeError,
+                    format!("step limit exceeded (max_steps = {})", max),
+                    line,
+                    col,
+                );
+                self.cleanup_after_abort();
+                return Err(err);
+            }
+        }
+        Ok(())
     }
 
     /// Resolves a `temp` opcode operand: (location, is_val, display name).
@@ -383,51 +459,56 @@ impl Vm {
             if self.frames.len() <= target_depth {
                 return Ok(RunOutcome::Returned(Value::Nil));
             }
-            if let Some(flag) = &self.cancel_flag {
-                if flag.load(Ordering::SeqCst) {
-                    self.cancelled = true;
-                    self.cleanup_after_abort();
-                    return Err(self.rt("thread was cancelled"));
-                }
+            let fi = self.frames.len() - 1;
+            let ip = self.frames[fi].ip;
+            let code_len = self.frames[fi].proto.chunk.code.len();
+            if ip >= code_len {
+                let err = self.rt("unexpected end of code (internal error)");
+                self.cleanup_after_abort();
+                return Err(err);
             }
-            let fi = self.cur_frame_idx();
-            let (op, ip) = {
-                let f = &self.frames[fi];
-                if f.ip >= f.proto.chunk.code.len() {
-                    let err = self.rt("unexpected end of code (internal error)");
-                    self.cleanup_after_abort();
-                    return Err(err);
-                }
-                (f.proto.chunk.code[f.ip].clone(), f.ip)
-            };
-            let (line, col) = self.frames[fi].proto.chunk.line_at(ip);
+            // `OpCode` is `Copy`; no clone of the instruction.
+            let op = self.frames[fi].proto.chunk.code[ip];
             self.frames[fi].ip = ip + 1;
-
+            // Cheap opcode counter; the expensive limit/cancellation checks
+            // happen only at the safe points below.
             self.steps += 1;
-            if let Some(max) = self.max_steps {
-                if self.steps > max {
-                    let err = LullError::at(
-                        ErrorKind::RuntimeError,
-                        format!("step limit exceeded (max_steps = {})", max),
-                        line,
-                        col,
-                    );
-                    self.cleanup_after_abort();
-                    return Err(err);
+
+            // Step budget and cancellation are checked on calls and loop
+            // back-edges only (not on every instruction).
+            match op {
+                OpCode::Call(_) | OpCode::CallMethod { .. } | OpCode::LoopDelay(_) => {
+                    self.tick(fi, ip)?;
                 }
+                OpCode::Jump(t)
+                | OpCode::JumpIfFalse(t)
+                | OpCode::JumpIfFalseKeep(t)
+                | OpCode::JumpIfTrueKeep(t)
+                | OpCode::JumpIfNotNil(t)
+                | OpCode::IterNext(t) => {
+                    if (t as usize) <= ip {
+                        self.tick(fi, ip)?;
+                    }
+                }
+                _ => {}
             }
 
-            match self.exec_step(op) {
+            match self.exec_step(op, fi) {
                 Ok(Step::Continue) => {}
-                Ok(Step::Return(v)) => {
+                Ok(Step::Return) => {
                     if self.frames.len() <= target_depth {
-                        // `exec_step` left the return value on the stack; since the
-                        // target was reached, take it back and give it to the caller.
-                        let _ = self.stack.pop();
+                        // `exec_step` left the return value at the caller's slot;
+                        // since the target was reached, take it back.
+                        let v = self.stack.pop().unwrap_or(Value::Nil);
                         return Ok(RunOutcome::Returned(v));
                     }
                 }
                 Err(e) => {
+                    // Source position is looked up only on the error path.
+                    let frame = self.frames.get(fi).or_else(|| self.frames.last());
+                    let (line, col) = frame
+                        .map(|f| f.proto.chunk.line_at(ip))
+                        .unwrap_or((0, 0));
                     let e = e.with_pos(line, col);
                     if let Err(e) = self.handle_error(e) {
                         self.cleanup_after_abort();
@@ -451,13 +532,12 @@ impl Vm {
         self.handlers.clear();
     }
 
-    fn exec_step(&mut self, op: OpCode) -> Result<Step, LullError> {
+    fn exec_step(&mut self, op: OpCode, fi: usize) -> Result<Step, LullError> {
         match op {
             OpCode::Const(idx) => {
-                let c = self.cur_const(idx)?;
-                let v = match c {
-                    Constant::Number(n) => Value::Number(n),
-                    Constant::String(s) => Value::String(Rc::from(&*s)),
+                let v = match self.frames[fi].proto.chunk.constants.get(idx as usize) {
+                    Some(Constant::Number(n)) => Value::Number(*n),
+                    Some(Constant::String(s)) => Value::String(Rc::from(&**s)),
                     _ => return Err(self.rt("invalid constant kind (internal error)")),
                 };
                 self.stack.push(v);
@@ -507,13 +587,13 @@ impl Vm {
             }
             OpCode::GetGlobal(cidx) => {
                 let name_arc = self.const_arc(cidx)?;
-                let name: Rc<str> = Rc::from(&*name_arc);
+                let name: &str = &name_arc;
                 let env = self.cur_env();
                 let found = {
                     let mut e = env.borrow_mut();
                     // Defensive: even if the compiler has no temp info, the global
                     // temp quota is enforced here too.
-                    if let Some(t) = e.global_temps.get(&name).copied() {
+                    if let Some(t) = e.global_temps.get(name).copied() {
                         match t.read {
                             Some(0) => {
                                 return Err(LullError::new(
@@ -522,14 +602,14 @@ impl Vm {
                                 ));
                             }
                             Some(n) => {
-                                if let Some(gt) = e.global_temps.get_mut(&name) {
+                                if let Some(gt) = e.global_temps.get_mut(name) {
                                     gt.read = Some(n - 1);
                                 }
                             }
                             None => {}
                         }
                     }
-                    e.globals.get(&name).map(|g| g.value.clone())
+                    e.globals.get(name).map(|g| g.value.clone())
                 };
                 if let Some(v) = found {
                     self.stack.push(v);
@@ -543,11 +623,11 @@ impl Vm {
             }
             OpCode::SetGlobal(cidx) => {
                 let name_arc = self.const_arc(cidx)?;
-                let name: Rc<str> = Rc::from(&*name_arc);
+                let name: &str = &name_arc;
                 let value = self.pop()?;
                 let env = self.cur_env();
                 let mut e = env.borrow_mut();
-                let Some(g) = e.globals.get(&name) else {
+                let Some(g) = e.globals.get(name) else {
                     return Err(self.rt(format!("undefined: {}", name_arc)));
                 };
                 let is_val = g.is_val;
@@ -561,7 +641,7 @@ impl Vm {
                 if let Some(tag) = type_tag {
                     check_type(tag, &value)?;
                 }
-                if let Some(t) = e.global_temps.get(&name).copied() {
+                if let Some(t) = e.global_temps.get(name).copied() {
                     if t.is_val {
                         return Err(LullError::new(
                             ErrorKind::MutabilityError,
@@ -576,48 +656,48 @@ impl Vm {
                             ));
                         }
                         Some(n) => {
-                            if let Some(gt) = e.global_temps.get_mut(&name) {
+                            if let Some(gt) = e.global_temps.get_mut(name) {
                                 gt.write = Some(n - 1);
                             }
                         }
                         None => {}
                     }
                 }
-                if let Some(g) = e.globals.get_mut(&name) {
+                if let Some(g) = e.globals.get_mut(name) {
                     g.value = value;
                 }
             }
-            OpCode::DeclGlobal {
-                name,
-                is_val,
-                is_temp,
-                read,
-                write,
-                type_tag,
-            } => {
-                let gname_arc = self.const_arc(name)?;
-                let gname: Rc<str> = Rc::from(&*gname_arc);
+            OpCode::DeclGlobal(info_idx) => {
+                let info = self.frames[fi]
+                    .proto
+                    .chunk
+                    .decl_infos
+                    .get(info_idx as usize)
+                    .cloned()
+                    .ok_or_else(|| self.rt("invalid declaration metadata (internal error)"))?;
+                let gname_arc = self.const_arc(info.name)?;
                 let value = self.pop()?;
                 let env = self.cur_env();
                 let mut e = env.borrow_mut();
-                if e.globals.contains_key(&gname) {
+                if e.globals.contains_key(&*gname_arc) {
                     return Err(self.rt(format!("global '{}' is already defined", gname_arc)));
                 }
+                let gname: Rc<str> = Rc::from(&*gname_arc);
                 e.globals.insert(
                     gname.clone(),
                     GlobalSlot {
                         value,
-                        is_val,
-                        type_tag,
+                        is_val: info.is_val,
+                        type_tag: info.type_tag,
                     },
                 );
-                if is_temp {
+                if info.is_temp {
                     e.global_temps.insert(
                         gname,
                         GlobalTemp {
-                            read,
-                            write,
-                            is_val,
+                            read: info.read,
+                            write: info.write,
+                            is_val: info.is_val,
                         },
                     );
                 }
@@ -773,15 +853,15 @@ impl Vm {
                 self.stack.push(Value::Table(t));
             }
             OpCode::GetMember(cidx) => {
-                let name = self.const_string(cidx)?;
+                let name = self.const_arc(cidx)?;
                 let object = self.pop()?;
-                self.get_member(object, name)?;
+                self.get_member(object, &name)?;
             }
             OpCode::SetMember(cidx) => {
-                let name = self.const_string(cidx)?;
+                let name = self.const_arc(cidx)?;
                 let value = self.pop()?;
                 let object = self.pop()?;
-                self.set_member(object, name, value)?;
+                self.set_member(object, &name, value)?;
             }
             OpCode::GetIndex => {
                 let key = self.pop()?;
@@ -792,7 +872,10 @@ impl Vm {
                         object.type_name()
                     )));
                 };
-                let v = t.borrow().get(&key)?;
+                let v = match array_fast_index(&key) {
+                    Some(i) => t.borrow().get_array_index(i),
+                    None => t.borrow().get(&key)?,
+                };
                 self.stack.push(v);
             }
             OpCode::SetIndex => {
@@ -805,7 +888,10 @@ impl Vm {
                         object.type_name()
                     )));
                 };
-                t.borrow_mut().set(key, value)?;
+                match array_fast_index(&key) {
+                    Some(i) => t.borrow_mut().set_array_index(i, value),
+                    None => t.borrow_mut().set(key, value)?,
+                }
             }
             OpCode::InitTemp(info_idx) => {
                 let fi = self.cur_frame_idx();
@@ -1072,7 +1158,7 @@ impl Vm {
                 }
                 self.stack.push(Value::Closure(Rc::new(Closure {
                     proto,
-                    upvalues,
+                    upvalues: Rc::from(upvalues),
                     env,
                 })));
             }
@@ -1169,14 +1255,24 @@ impl Vm {
                 if self.stack.len() < argc + 1 {
                     return Err(self.rt("stack underflow (call)"));
                 }
-                let args = self.stack.split_off(self.stack.len() - argc);
-                let callee = self.pop()?;
-                return self.do_call(callee, args);
+                // Arguments stay on the stack; only the callee handle is cloned.
+                let callee_idx = self.stack.len() - argc - 1;
+                let callee = self.stack[callee_idx].clone();
+                return self.do_call(callee, callee_idx, argc);
+            }
+            OpCode::CallMethod { name, argc } => {
+                let name = self.const_arc(name)?;
+                let argc = argc as usize;
+                if self.stack.len() < argc + 1 {
+                    return Err(self.rt("stack underflow (call)"));
+                }
+                let obj_idx = self.stack.len() - argc - 1;
+                return self.call_method_fused(obj_idx, argc, &name);
             }
             OpCode::Return => {
                 let value = self.pop()?;
                 let frame = self.frames.pop().ok_or_else(|| self.rt("no frame"))?;
-                self.stack.truncate(frame.base);
+                self.stack.truncate(frame.ret_base);
                 while self
                     .handlers
                     .last()
@@ -1184,10 +1280,10 @@ impl Vm {
                 {
                     self.handlers.pop();
                 }
-                // Leave the value on the caller's stack. If the nested `run_until`
+                // The result lands at the callee slot. If the nested `run_until`
                 // reached its target, it takes this value back and returns it to the caller.
-                self.stack.push(value.clone());
-                return Ok(Step::Return(value));
+                self.stack.push(value);
+                return Ok(Step::Return);
             }
             OpCode::LoopDelay(slot) => {
                 let idx = self.base() + slot as usize;
@@ -1245,29 +1341,35 @@ impl Vm {
     // Call / class / member / import
     // ------------------------------------------------------------------
 
-    fn do_call(&mut self, callee: Value, args: Vec<Value>) -> Result<Step, LullError> {
+    /// Calls `callee` whose slot is `callee_idx`; the `argc` arguments follow it
+    /// on the stack (no `Vec` allocation).
+    fn do_call(&mut self, callee: Value, callee_idx: usize, argc: usize) -> Result<Step, LullError> {
+        let base = callee_idx + 1;
         match callee {
             Value::Native(nf) => {
                 let mut ctx = self.native_ctx();
-                let result = (nf.func)(&mut ctx, &args)?;
+                let result = (nf.func)(&mut ctx, &self.stack[base..])?;
+                self.stack.truncate(callee_idx);
                 self.stack.push(result);
                 Ok(Step::Continue)
             }
             Value::BoundNative(bn) => {
                 let mut ctx = self.native_ctx();
-                let result = stdlib::call_method(&mut ctx, &bn.receiver, bn.method, &args)?;
+                let result =
+                    stdlib::call_method(&mut ctx, &bn.receiver, bn.method, &self.stack[base..])?;
+                self.stack.truncate(callee_idx);
                 self.stack.push(result);
                 Ok(Step::Continue)
             }
             Value::Closure(cl) => {
-                self.push_closure_frame(&cl, args)?;
+                self.enter_closure_frame(&cl, base, callee_idx, argc)?;
                 Ok(Step::Continue)
             }
             Value::BoundMethod(bm) => {
-                self.push_method_frame(&bm, args)?;
+                self.enter_method_frame(&bm.receiver, &bm.closure, bm.class_id, callee_idx, argc)?;
                 Ok(Step::Continue)
             }
-            Value::Class(class) => self.construct_instance(&class, args),
+            Value::Class(class) => self.construct_instance(&class, callee_idx, argc),
             other => Err(self.type_err(format!(
                 "not callable: {}",
                 other.type_name()
@@ -1275,19 +1377,18 @@ impl Vm {
         }
     }
 
-    fn push_closure_frame(
+    /// Pushes a call frame for a closure. Arguments must already sit at
+    /// `stack[base..base + argc]`; `ret_base` is the slot the result lands in.
+    fn enter_closure_frame(
         &mut self,
         cl: &Rc<Closure>,
-        args: Vec<Value>,
+        base: usize,
+        ret_base: usize,
+        argc: usize,
     ) -> Result<(), LullError> {
-        let proto = cl.proto.clone();
-        let argc = args.len();
+        let proto = &cl.proto;
         if argc < proto.min_arity as usize || argc > proto.arity as usize {
-            return Err(self.arity_runtime_error(&proto.name, &proto, argc));
-        }
-        let base = self.stack.len();
-        for a in args {
-            self.stack.push(a);
+            return Err(self.arity_runtime_error(&proto.name, proto, argc));
         }
         // Fill `nil` for missing optional parameters (the default
         // value prologue reads these slots). Body locals, however, are pushed onto the
@@ -1295,11 +1396,12 @@ impl Vm {
         while self.stack.len() - base < proto.arity as usize {
             self.stack.push(Value::Nil);
         }
-        let temps = init_temps(&proto);
+        let temps = init_temps(proto);
         self.frames.push(CallFrame {
-            proto,
+            proto: cl.proto.clone(),
             ip: 0,
             base,
+            ret_base,
             temps,
             env: cl.env.clone(),
             upvalues: cl.upvalues.clone(),
@@ -1308,34 +1410,35 @@ impl Vm {
         Ok(())
     }
 
-    fn push_method_frame(
+    /// Pushes a method call frame. The receiver replaces the callee at
+    /// `callee_idx` (slot 0 = `self`); arguments follow it on the stack.
+    fn enter_method_frame(
         &mut self,
-        bm: &Rc<BoundMethod>,
-        args: Vec<Value>,
+        receiver: &Rc<Instance>,
+        closure: &Rc<Closure>,
+        class_id: u64,
+        callee_idx: usize,
+        argc: usize,
     ) -> Result<(), LullError> {
-        let proto = bm.closure.proto.clone();
-        let argc = args.len();
+        let proto = &closure.proto;
         if argc < proto.min_arity as usize || argc > proto.arity as usize {
-            return Err(self.arity_runtime_error(&proto.name, &proto, argc));
+            return Err(self.arity_runtime_error(&proto.name, proto, argc));
         }
-        let base = self.stack.len();
-        // Slot 0: self
-        self.stack.push(Value::Instance(bm.receiver.clone()));
-        for a in args {
-            self.stack.push(a);
-        }
-        while self.stack.len() - base < 1 + proto.arity as usize {
+        // Slot 0: `self` replaces the callee handle.
+        self.stack[callee_idx] = Value::Instance(receiver.clone());
+        while self.stack.len() - callee_idx < 1 + proto.arity as usize {
             self.stack.push(Value::Nil);
         }
-        let temps = init_temps(&proto);
+        let temps = init_temps(proto);
         self.frames.push(CallFrame {
-            proto,
+            proto: closure.proto.clone(),
             ip: 0,
-            base,
+            base: callee_idx,
+            ret_base: callee_idx,
             temps,
-            env: bm.closure.env.clone(),
-            upvalues: bm.closure.upvalues.clone(),
-            class_ctx: Some(bm.class_id),
+            env: closure.env.clone(),
+            upvalues: closure.upvalues.clone(),
+            class_ctx: Some(class_id),
         });
         Ok(())
     }
@@ -1355,27 +1458,17 @@ impl Vm {
         LullError::new(ErrorKind::RuntimeError, msg)
     }
 
-    /// Runs a field initializer or `init` closure blocking.
+    /// Runs a zero-argument field initializer closure blocking.
     /// `Ok(None)` => the error was unwound to an outer `try` handler (control returns to the caller).
     fn call_ctor_closure(
         &mut self,
         closure: &Rc<Closure>,
         receiver: &Rc<Instance>,
         class_id: u64,
-        args: Vec<Value>,
     ) -> Result<Option<Value>, LullError> {
         let proto = closure.proto.clone();
-        let argc = args.len();
-        if argc < proto.min_arity as usize || argc > proto.arity as usize {
-            return Err(self.arity_runtime_error(&proto.name, &proto, argc));
-        }
         let base = self.stack.len();
         self.stack.push(Value::Instance(receiver.clone()));
-        let count = args.len();
-        for a in args {
-            self.stack.push(a);
-        }
-        let _ = count;
         while self.stack.len() - base < 1 + proto.arity as usize {
             self.stack.push(Value::Nil);
         }
@@ -1385,6 +1478,7 @@ impl Vm {
             proto,
             ip: 0,
             base,
+            ret_base: base,
             temps,
             env: closure.env.clone(),
             upvalues: closure.upvalues.clone(),
@@ -1396,53 +1490,184 @@ impl Vm {
         }
     }
 
+    /// Builds an instance at `stack[callee_idx]` (the class value), with `argc`
+    /// arguments already following it for `init`.
     fn construct_instance(
         &mut self,
         class: &Rc<ClassValue>,
-        args: Vec<Value>,
+        callee_idx: usize,
+        argc: usize,
     ) -> Result<Step, LullError> {
         let instance = Rc::new(Instance {
             class: class.clone(),
-            fields: RefCell::new(HashMap::new()),
+            fields: RefCell::new(vec![Value::Nil; class.fields.len()]),
         });
         // 1) Run field initializers in order.
-        for fd in &class.fields {
-            let Some(v) = self.call_ctor_closure(&fd.init, &instance, class.id, Vec::new())?
-            else {
+        for (slot, fd) in class.fields.iter().enumerate() {
+            let Some(v) = self.call_ctor_closure(&fd.init, &instance, class.id)? else {
                 return Ok(Step::Continue);
             };
-            instance.fields.borrow_mut().insert(fd.name.clone(), v);
+            instance.fields.borrow_mut()[slot] = v;
         }
-        // 2) Call init if present.
+        // 2) Call init if present. The receiver replaces the class handle so the
+        // arguments above it form the method call layout.
         if let Some(md) = class.methods.get("init") {
-            match self.call_ctor_closure(&md.closure, &instance, class.id, args)? {
-                Some(_) => {}
-                None => return Ok(Step::Continue),
+            let target = self.frames.len();
+            self.enter_method_frame(&instance, &md.closure, class.id, callee_idx, argc)?;
+            match self.run_until(target)? {
+                RunOutcome::Returned(_) => {}
+                RunOutcome::Unwound => return Ok(Step::Continue),
             }
-        } else if !args.is_empty() {
+            self.stack.truncate(callee_idx);
+            self.stack.push(Value::Instance(instance));
+        } else if argc != 0 {
             return Err(self.rt(format!(
                 "'{}' class does not accept {} argument(s) (no init)",
-                class.name,
-                args.len()
+                class.name, argc
             )));
+        } else {
+            self.stack.truncate(callee_idx);
+            self.stack.push(Value::Instance(instance));
         }
-        self.stack.push(Value::Instance(instance));
         Ok(Step::Continue)
     }
 
-    fn get_member(&mut self, object: Value, name: Rc<str>) -> Result<(), LullError> {
+    /// Fused `object.name(args...)`. The receiver sits at `stack[obj_idx]` and
+    /// the `argc` arguments directly follow it. Instance method calls push a
+    /// frame straight away (no `BoundMethod` allocation); everything else
+    /// resolves the member and calls it through `do_call`.
+    /// Resolves `name` on `class` through the direct-mapped member cache.
+    /// Returns `None` when the class has neither a field nor a method of that name.
+    fn resolve_member(&mut self, class: &Rc<ClassValue>, name: &Arc<str>) -> Option<MemberSlot> {
+        let idx = member_cache_index(class.id, name);
+        if let Some(e) = &self.member_cache[idx] {
+            if e.class_id == class.id && Arc::ptr_eq(&e.name, name) {
+                return Some(e.slot.clone());
+            }
+        }
+        let slot = if let Some(&fi) = class.field_index.get(&**name) {
+            let fd = &class.fields[fi];
+            MemberSlot::Field {
+                index: fi,
+                is_public: fd.is_public,
+                is_val: fd.is_val,
+                type_tag: fd.type_tag,
+            }
+        } else if let Some(md) = class.methods.get(&**name) {
+            MemberSlot::Method {
+                closure: md.closure.clone(),
+                is_public: md.is_public,
+            }
+        } else {
+            return None;
+        };
+        self.member_cache[idx] = Some(MemberCacheEntry {
+            class_id: class.id,
+            name: name.clone(),
+            slot: slot.clone(),
+        });
+        Some(slot)
+    }
+
+    fn in_class_ctx(&self, class_id: u64) -> bool {
+        self.frames
+            .last()
+            .map(|f| f.class_ctx == Some(class_id))
+            .unwrap_or(false)
+    }
+
+    fn call_method_fused(
+        &mut self,
+        obj_idx: usize,
+        argc: usize,
+        name: &Arc<str>,
+    ) -> Result<Step, LullError> {
+        let object = self.stack[obj_idx].clone();
+        match &object {
+            Value::Instance(inst) => {
+                let class = inst.class.clone();
+                let Some(slot) = self.resolve_member(&class, name) else {
+                    return Err(self.rt(format!("{} has no member '{}'", class.name, name)));
+                };
+                match slot {
+                    MemberSlot::Field {
+                        index,
+                        is_public,
+                        ..
+                    } => {
+                        if !is_public && !self.in_class_ctx(class.id) {
+                            return Err(LullError::new(
+                                ErrorKind::AccessError,
+                                format!("access to private field: {}", name),
+                            ));
+                        }
+                        let v = inst.fields.borrow()[index].clone();
+                        self.stack[obj_idx] = v.clone();
+                        self.do_call(v, obj_idx, argc)
+                    }
+                    MemberSlot::Method {
+                        closure,
+                        is_public,
+                    } => {
+                        if !is_public && !self.in_class_ctx(class.id) {
+                            return Err(LullError::new(
+                                ErrorKind::AccessError,
+                                format!("access to private method: {}", name),
+                            ));
+                        }
+                        self.enter_method_frame(inst, &closure, class.id, obj_idx, argc)?;
+                        Ok(Step::Continue)
+                    }
+                }
+            }
+            Value::Table(t) => {
+                if let Some(kind) = stdlib::builtin_method_kind(&object, name) {
+                    let mut ctx = self.native_ctx();
+                    let result =
+                        stdlib::call_method(&mut ctx, &object, kind, &self.stack[obj_idx + 1..])?;
+                    self.stack.truncate(obj_idx);
+                    self.stack.push(result);
+                    return Ok(Step::Continue);
+                }
+                let v = t.borrow().get(&Value::String(Rc::from(&**name)))?;
+                self.stack[obj_idx] = v.clone();
+                self.do_call(v, obj_idx, argc)
+            }
+            Value::String(_) | Value::Number(_) | Value::Channel(_) | Value::Thread(_) => {
+                if let Some(kind) = stdlib::builtin_method_kind(&object, name) {
+                    let mut ctx = self.native_ctx();
+                    let result =
+                        stdlib::call_method(&mut ctx, &object, kind, &self.stack[obj_idx + 1..])?;
+                    self.stack.truncate(obj_idx);
+                    self.stack.push(result);
+                    return Ok(Step::Continue);
+                }
+                Err(self.type_err(format!(
+                    "{} has no member '{}'",
+                    object.type_name(),
+                    name
+                )))
+            }
+            _ => Err(self.type_err(format!(
+                "member access is not allowed on {}",
+                object.type_name()
+            ))),
+        }
+    }
+
+    fn get_member(&mut self, object: Value, name: &Arc<str>) -> Result<(), LullError> {
         match &object {
             Value::Table(t) => {
-                if let Some(bound) = stdlib::builtin_member(&object, &name) {
+                if let Some(bound) = stdlib::builtin_member(&object, name) {
                     self.stack.push(bound);
                 } else {
-                    let v = t.borrow().get(&Value::String(name))?;
+                    let v = t.borrow().get(&Value::String(Rc::from(&**name)))?;
                     self.stack.push(v);
                 }
                 Ok(())
             }
             Value::String(_) | Value::Number(_) | Value::Channel(_) | Value::Thread(_) => {
-                if let Some(bound) = stdlib::builtin_member(&object, &name) {
+                if let Some(bound) = stdlib::builtin_member(&object, name) {
                     self.stack.push(bound);
                     Ok(())
                 } else {
@@ -1454,56 +1679,42 @@ impl Vm {
                 }
             }
             Value::Instance(inst) => {
-                let class = &inst.class;
-                if let Some(&fi) = class.field_index.get(&*name) {
-                    let fd = &class.fields[fi];
-                    if !fd.is_public {
-                        let allowed = self
-                            .frames
-                            .last()
-                            .map(|f| f.class_ctx == Some(class.id))
-                            .unwrap_or(false);
-                        if !allowed {
+                let class = inst.class.clone();
+                let Some(slot) = self.resolve_member(&class, name) else {
+                    return Err(self.rt(format!("{} has no member '{}'", class.name, name)));
+                };
+                match slot {
+                    MemberSlot::Field {
+                        index, is_public, ..
+                    } => {
+                        if !is_public && !self.in_class_ctx(class.id) {
                             return Err(LullError::new(
                                 ErrorKind::AccessError,
                                 format!("access to private field: {}", name),
                             ));
                         }
+                        let v = inst.fields.borrow()[index].clone();
+                        self.stack.push(v);
+                        Ok(())
                     }
-                    let v = inst
-                        .fields
-                        .borrow()
-                        .get(&*name)
-                        .cloned()
-                        .unwrap_or(Value::Nil);
-                    self.stack.push(v);
-                    return Ok(());
-                }
-                if let Some(md) = class.methods.get(&*name) {
-                    if !md.is_public {
-                        let allowed = self
-                            .frames
-                            .last()
-                            .map(|f| f.class_ctx == Some(class.id))
-                            .unwrap_or(false);
-                        if !allowed {
+                    MemberSlot::Method {
+                        closure,
+                        is_public,
+                    } => {
+                        if !is_public && !self.in_class_ctx(class.id) {
                             return Err(LullError::new(
                                 ErrorKind::AccessError,
                                 format!("access to private method: {}", name),
                             ));
                         }
+                        self.stack.push(Value::BoundMethod(Rc::new(BoundMethod {
+                            receiver: inst.clone(),
+                            closure,
+                            class_id: class.id,
+                        })));
+                        Ok(())
                     }
-                    self.stack.push(Value::BoundMethod(Rc::new(BoundMethod {
-                        receiver: inst.clone(),
-                        closure: md.closure.clone(),
-                        class_id: class.id,
-                    })));
-                    return Ok(());
                 }
-                Err(self.rt(format!(
-                    "{} has no member '{}'",
-                    class.name, name
-                )))
             }
             _ => Err(self.type_err(format!(
                 "member access is not allowed on {}",
@@ -1512,44 +1723,42 @@ impl Vm {
         }
     }
 
-    fn set_member(&mut self, object: Value, name: Rc<str>, value: Value) -> Result<(), LullError> {
+    fn set_member(&mut self, object: Value, name: &Arc<str>, value: Value) -> Result<(), LullError> {
         match object {
             Value::Table(t) => {
-                t.borrow_mut().set(Value::String(name), value)?;
+                t.borrow_mut().set(Value::String(Rc::from(&**name)), value)?;
                 Ok(())
             }
             Value::Instance(inst) => {
-                let allowed = self
-                    .frames
-                    .last()
-                    .map(|f| f.class_ctx == Some(inst.class.id))
-                    .unwrap_or(false);
-                let class = &inst.class;
-                let Some(&fi) = class.field_index.get(&*name) else {
-                    return Err(self.rt(format!(
-                        "{} has no field '{}'",
-                        class.name, name
-                    )));
+                let class = inst.class.clone();
+                let Some(slot) = self.resolve_member(&class, name) else {
+                    return Err(self.rt(format!("{} has no field '{}'", class.name, name)));
                 };
-                let fd = &class.fields[fi];
-                if !fd.is_public && !allowed {
+                let MemberSlot::Field {
+                    index,
+                    is_public,
+                    is_val,
+                    type_tag,
+                } = slot
+                else {
+                    return Err(self.rt(format!("{} has no field '{}'", class.name, name)));
+                };
+                if !is_public && !self.in_class_ctx(class.id) {
                     return Err(LullError::new(
                         ErrorKind::AccessError,
                         format!("access to private field: {}", name),
                     ));
                 }
-                if fd.is_val {
+                if is_val {
                     return Err(LullError::new(
                         ErrorKind::MutabilityError,
                         "cannot assign to a constant (val) field",
                     ));
                 }
-                if let Some(tag) = fd.type_tag {
+                if let Some(tag) = type_tag {
                     check_type(tag, &value)?;
                 }
-                inst.fields
-                    .borrow_mut()
-                    .insert(Arc::from(&*name), value);
+                inst.fields.borrow_mut()[index] = value;
                 Ok(())
             }
             other => Err(self.type_err(format!(
@@ -1614,9 +1823,10 @@ impl Vm {
             proto: proto.clone(),
             ip: 0,
             base,
+            ret_base: base,
             temps,
             env: env.clone(),
-            upvalues: Vec::new(),
+            upvalues: Rc::from(Vec::new()),
             class_ctx: None,
         });
         let outcome = self.run_until(target_depth);
@@ -1689,7 +1899,25 @@ enum TempLoc {
     Global(Rc<str>),
 }
 
+/// Fast path for `.(expr)` with a non-negative finite integer Number key.
+/// Returns `None` for any other key so the general `Table` classifier runs.
+fn array_fast_index(key: &Value) -> Option<usize> {
+    let Value::Number(n) = key else {
+        return None;
+    };
+    let n = *n;
+    if n.is_finite() && n >= 0.0 && n <= u32::MAX as f64 && n.fract() == 0.0 {
+        Some(n as usize)
+    } else {
+        None
+    }
+}
+
 fn init_temps(proto: &FunctionProto) -> Vec<TempState> {
+    // Functions without `temp` variables pay no allocation at all on every call.
+    if proto.temp_infos.is_empty() {
+        return Vec::new();
+    }
     let mut temps = vec![
         TempState {
             read: None,

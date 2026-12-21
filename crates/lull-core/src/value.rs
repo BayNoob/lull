@@ -160,7 +160,8 @@ impl GlobalEnv {
 /// Compiled closure: prototype + captured cells + the global environment where it was defined.
 pub struct Closure {
     pub proto: Arc<FunctionProto>,
-    pub upvalues: Vec<Rc<RefCell<Value>>>,
+    /// Shared so call frames can reference the captured cells without cloning a `Vec`.
+    pub upvalues: Rc<[Rc<RefCell<Value>>]>,
     pub env: Rc<RefCell<GlobalEnv>>,
 }
 
@@ -216,10 +217,11 @@ impl fmt::Debug for ClassValue {
     }
 }
 
-/// Class instance.
+/// Class instance. Field values are stored in a flat `Vec` indexed by the
+/// class's `field_index` slot (no per-access string hashing or allocation).
 pub struct Instance {
     pub class: Rc<ClassValue>,
-    pub fields: RefCell<HashMap<Arc<str>, Value>>,
+    pub fields: RefCell<Vec<Value>>,
 }
 
 impl fmt::Debug for Instance {

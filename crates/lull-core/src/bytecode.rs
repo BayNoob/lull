@@ -7,7 +7,11 @@ use std::sync::Arc;
 use crate::ast::TypeTag;
 
 /// Virtual machine instructions.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `OpCode` is kept small and `Copy`: metadata for declarations lives in
+/// `Chunk::decl_infos` so the dispatch loop can read an instruction by value
+/// without cloning a heap-sized enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpCode {
     // --- Constants / stack ---
     Const(u32),
@@ -26,14 +30,8 @@ pub enum OpCode {
     // --- Global variables ---
     GetGlobal(u32),
     SetGlobal(u32),
-    DeclGlobal {
-        name: u32,
-        is_val: bool,
-        is_temp: bool,
-        read: Option<u32>,
-        write: Option<u32>,
-        type_tag: Option<TypeTag>,
-    },
+    /// `Chunk::decl_infos[idx]` carries the declaration metadata.
+    DeclGlobal(u32),
 
     // --- Arithmetic / logic ---
     Add,
@@ -95,6 +93,8 @@ pub enum OpCode {
 
     // --- Call / return / loop / error ---
     Call(u16),
+    /// Fused `object.name(args...)`: avoids allocating a `BoundMethod` for method calls.
+    CallMethod { name: u32, argc: u16 },
     Return,
     LoopDelay(u16),
     PushTry(u32),
@@ -122,7 +122,7 @@ impl OpCode {
             OpCode::MakeCell => "MAKE_CELL",
             OpCode::GetGlobal(_) => "GET_GLOBAL",
             OpCode::SetGlobal(_) => "SET_GLOBAL",
-            OpCode::DeclGlobal { .. } => "DECL_GLOBAL",
+            OpCode::DeclGlobal(_) => "DECL_GLOBAL",
             OpCode::Add => "ADD",
             OpCode::Sub => "SUB",
             OpCode::Mul => "MUL",
@@ -165,6 +165,7 @@ impl OpCode {
             OpCode::SetUpvalue(_) => "SET_UPVALUE",
             OpCode::MakeClass(_) => "MAKE_CLASS",
             OpCode::Call(_) => "CALL",
+            OpCode::CallMethod { .. } => "CALL_METHOD",
             OpCode::Return => "RETURN",
             OpCode::LoopDelay(_) => "LOOP_DELAY",
             OpCode::PushTry(_) => "PUSH_TRY",
@@ -219,6 +220,17 @@ impl Constant {
     }
 }
 
+/// Metadata for `OpCode::DeclGlobal(idx)`.
+#[derive(Debug, Clone)]
+pub struct DeclInfo {
+    pub name: u32,
+    pub is_val: bool,
+    pub is_temp: bool,
+    pub read: Option<u32>,
+    pub write: Option<u32>,
+    pub type_tag: Option<TypeTag>,
+}
+
 /// Code, constants, and line/column table for a single function body.
 #[derive(Debug, Clone, Default)]
 pub struct Chunk {
@@ -226,6 +238,8 @@ pub struct Chunk {
     pub constants: Vec<Constant>,
     /// Same length as `code`: `(line, column)` (1-based).
     pub lines: Vec<(u32, u32)>,
+    /// Declaration metadata referenced by `OpCode::DeclGlobal(idx)`.
+    pub decl_infos: Vec<DeclInfo>,
 }
 
 impl Chunk {

@@ -112,25 +112,21 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
             let name = chunk.string_const(*i).unwrap_or("?");
             format!("{} (#{})", name, i)
         }
-        OpCode::DeclGlobal {
-            name,
-            is_val,
-            is_temp,
-            read,
-            write,
-            type_tag: _,
-        } => {
-            let n = chunk.string_const(*name).unwrap_or("?");
-            format!(
-                "{} (#{}) is_val={} is_temp={} read={} write={}",
-                n,
-                name,
-                is_val,
-                is_temp,
-                opt_quota(*read),
-                opt_quota(*write)
-            )
-        }
+        OpCode::DeclGlobal(info_idx) => match chunk.decl_infos.get(*info_idx as usize) {
+            Some(d) => {
+                let n = chunk.string_const(d.name).unwrap_or("?");
+                format!(
+                    "{} (#{}) is_val={} is_temp={} read={} write={}",
+                    n,
+                    d.name,
+                    d.is_val,
+                    d.is_temp,
+                    opt_quota(d.read),
+                    opt_quota(d.write)
+                )
+            }
+            None => format!("{} (?)", info_idx),
+        },
         OpCode::Jump(t)
         | OpCode::JumpIfFalse(t)
         | OpCode::JumpIfFalseKeep(t)
@@ -151,6 +147,10 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
         | OpCode::TempLock(t)
         | OpCode::CheckTempMutable(t) => temp_label(proto, *t),
         OpCode::Call(argc) => format!("argc={}", argc),
+        OpCode::CallMethod { name, argc } => {
+            let n = chunk.string_const(*name).unwrap_or("?");
+            format!("{} (#{}) argc={}", n, name, argc)
+        }
         OpCode::CheckType(tag) => tag.as_str().to_string(),
         _ => String::new(),
     }

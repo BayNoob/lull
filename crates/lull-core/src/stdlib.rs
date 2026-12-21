@@ -262,33 +262,39 @@ fn builtin_task_channel(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, L
     Ok(crate::task::new_channel())
 }
 
+/// Resolves `.name` to a built-in method kind for the receiver type, if any.
+/// For tables, methods take priority; raw key access is the caller's (VM's) job.
+pub fn builtin_method_kind(receiver: &Value, name: &str) -> Option<MethodKind> {
+    match (receiver, name) {
+        (Value::String(_), "len") => Some(MethodKind::StrLen),
+        (Value::String(_), "upper") => Some(MethodKind::StrUpper),
+        (Value::String(_), "lower") => Some(MethodKind::StrLower),
+        (Value::String(_), "trim") => Some(MethodKind::StrTrim),
+        (Value::String(_), "contains") => Some(MethodKind::StrContains),
+        (Value::Number(_), "toString") => Some(MethodKind::NumToString),
+        (Value::Number(_), "floor") => Some(MethodKind::NumFloor),
+        (Value::Number(_), "ceil") => Some(MethodKind::NumCeil),
+        (Value::Number(_), "abs") => Some(MethodKind::NumAbs),
+        (Value::Table(_), "len") => Some(MethodKind::TblLen),
+        (Value::Table(_), "push") => Some(MethodKind::TblPush),
+        (Value::Table(_), "pop") => Some(MethodKind::TblPop),
+        (Value::Table(_), "hasKey") => Some(MethodKind::TblHasKey),
+        (Value::Table(_), "remove") => Some(MethodKind::TblRemove),
+        (Value::Channel(_), "send") => Some(MethodKind::ChannelSend),
+        (Value::Channel(_), "recv") => Some(MethodKind::ChannelRecv),
+        (Value::Channel(_), "tryRecv") => Some(MethodKind::ChannelTryRecv),
+        (Value::Thread(_), "start") => Some(MethodKind::ThreadStart),
+        (Value::Thread(_), "join") => Some(MethodKind::ThreadJoin),
+        (Value::Thread(_), "cancel") => Some(MethodKind::ThreadCancel),
+        (Value::Thread(_), "status") => Some(MethodKind::ThreadStatus),
+        _ => None,
+    }
+}
+
 /// Is the `.name` member of a value a built-in method? For tables, methods take priority;
 /// raw key access is the caller's (VM's) responsibility.
 pub fn builtin_member(receiver: &Value, name: &str) -> Option<Value> {
-    let method = match (receiver, name) {
-        (Value::String(_), "len") => MethodKind::StrLen,
-        (Value::String(_), "upper") => MethodKind::StrUpper,
-        (Value::String(_), "lower") => MethodKind::StrLower,
-        (Value::String(_), "trim") => MethodKind::StrTrim,
-        (Value::String(_), "contains") => MethodKind::StrContains,
-        (Value::Number(_), "toString") => MethodKind::NumToString,
-        (Value::Number(_), "floor") => MethodKind::NumFloor,
-        (Value::Number(_), "ceil") => MethodKind::NumCeil,
-        (Value::Number(_), "abs") => MethodKind::NumAbs,
-        (Value::Table(_), "len") => MethodKind::TblLen,
-        (Value::Table(_), "push") => MethodKind::TblPush,
-        (Value::Table(_), "pop") => MethodKind::TblPop,
-        (Value::Table(_), "hasKey") => MethodKind::TblHasKey,
-        (Value::Table(_), "remove") => MethodKind::TblRemove,
-        (Value::Channel(_), "send") => MethodKind::ChannelSend,
-        (Value::Channel(_), "recv") => MethodKind::ChannelRecv,
-        (Value::Channel(_), "tryRecv") => MethodKind::ChannelTryRecv,
-        (Value::Thread(_), "start") => MethodKind::ThreadStart,
-        (Value::Thread(_), "join") => MethodKind::ThreadJoin,
-        (Value::Thread(_), "cancel") => MethodKind::ThreadCancel,
-        (Value::Thread(_), "status") => MethodKind::ThreadStatus,
-        _ => return None,
-    };
+    let method = builtin_method_kind(receiver, name)?;
     Some(Value::BoundNative(Rc::new(BoundNative {
         receiver: receiver.clone(),
         method,

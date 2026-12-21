@@ -4,6 +4,7 @@ This repo is the from-scratch Rust bytecode VM + embeddable engine for the **`lu
 The single source of truth is **`SPEC.md`**.
 
 ## Hard Prohibitions
+- **Language rule:** Everything related to `lull` must be written in **English** — docs (`README.md`, `SPEC.md`, `AGENTS.md`, `skills/`, `.opencode/agents/`), code comments, identifiers, user-facing strings, CLI output, error messages, tests, examples, VS Code extension strings, release notes and assets. No Turkish text anywhere in the repo.
 - **NEVER** use the global `@roblox` and `@blender` subagents in this project (they are for Studio/Blender).
 - Do not invent syntax that is not in `SPEC.md`; if you see an ambiguity or contradiction, ask the user before writing code.
 - Do not write a tree-walking interpreter — build a **bytecode compiler + stack VM** directly.

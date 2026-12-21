@@ -8,6 +8,7 @@
 //! - Assigning `nil` deletes the key.
 //! - A `NaN` / `Infinity` key raises `ValueError`; a key that is not String/Number raises `TypeError`.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
@@ -155,13 +156,21 @@ impl Table {
                             self.map_index.insert(mk.clone(), j);
                         }
                     }
-                } else if let Some(&idx) = self.map_index.get(&k) {
-                    self.map[idx].1 = value;
                 } else {
+                    // One hash lookup for both the update and the insert path.
                     let idx = self.map.len();
-                    self.map_index.insert(k.clone(), idx);
-                    self.map.push((k, value));
-                    self.count += 1;
+                    match self.map_index.entry(k) {
+                        Entry::Occupied(e) => {
+                            let slot = *e.get();
+                            self.map[slot].1 = value;
+                        }
+                        Entry::Vacant(e) => {
+                            let key = e.key().clone();
+                            e.insert(idx);
+                            self.map.push((key, value));
+                            self.count += 1;
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -179,9 +188,37 @@ impl Table {
 
     /// Appends an element to the end of the array (one past the highest index).
     pub fn push(&mut self, value: Value) -> Result<(), LullError> {
-        let idx = self.array.len();
-        self.array.push(None);
-        self.set(Value::Number(idx as f64), value)
+        self.array.push(Some(value));
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Fast path for a non-negative integer index (`.(expr)` with a Number key).
+    /// Skips key classification entirely.
+    pub fn get_array_index(&self, i: usize) -> Value {
+        self.array
+            .get(i)
+            .and_then(|slot| slot.clone())
+            .unwrap_or(Value::Nil)
+    }
+
+    /// Fast path for `.(expr) = value` with a non-negative integer Number key.
+    pub fn set_array_index(&mut self, i: usize, value: Value) {
+        if matches!(value, Value::Nil) {
+            if i < self.array.len() && self.array[i].is_some() {
+                self.array[i] = None;
+                self.count -= 1;
+                self.trim_array();
+            }
+        } else {
+            if i >= self.array.len() {
+                self.array.resize(i + 1, None);
+            }
+            if self.array[i].is_none() {
+                self.count += 1;
+            }
+            self.array[i] = Some(value);
+        }
     }
 
     /// Pops the last occupied element in the array; returns `nil` when empty.

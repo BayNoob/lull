@@ -74,7 +74,7 @@ impl SendableValue {
                 }
                 Ok(Value::Closure(Rc::new(Closure {
                     proto: sc.proto.clone(),
-                    upvalues: ups,
+                    upvalues: ups.into(),
                     env: env.clone(),
                 })))
             }
@@ -121,7 +121,7 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
         Value::Channel(ch) => Ok(SendableValue::Channel(ch.shared.clone())),
         Value::Closure(cl) => {
             let mut upvalues = Vec::with_capacity(cl.upvalues.len());
-            for up in &cl.upvalues {
+            for up in cl.upvalues.iter() {
                 let inner = up.borrow();
                 upvalues.push(value_to_sendable(&inner, stack)?);
             }
@@ -162,7 +162,7 @@ pub fn create_thread(
         ));
     };
     let mut upvalues = Vec::with_capacity(cl.upvalues.len());
-    for up in &cl.upvalues {
+    for up in cl.upvalues.iter() {
         let inner = up.borrow();
         upvalues.push(value_to_sendable(&inner, &mut Vec::new())?);
     }

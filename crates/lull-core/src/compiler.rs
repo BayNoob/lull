@@ -87,6 +87,7 @@ struct FnState {
     constants: Vec<Constant>,
     constant_map: HashMap<ConstKey, u32>,
     lines: Vec<(u32, u32)>,
+    decl_infos: Vec<DeclInfo>,
     local_flags: Vec<LocalFlag>,
     local_count: u16,
     temp_infos: Vec<TempInfo>,
@@ -116,6 +117,7 @@ impl FnState {
             constants: Vec::new(),
             constant_map: HashMap::new(),
             lines: Vec::new(),
+            decl_infos: Vec::new(),
             local_flags: Vec::new(),
             local_count: 0,
             temp_infos: Vec::new(),
@@ -228,6 +230,7 @@ fn finish_state(
             code: f.code,
             constants: f.constants,
             lines: f.lines,
+            decl_infos: f.decl_infos,
         },
         local_count: f.local_count,
         local_flags: f.local_flags,
@@ -757,6 +760,14 @@ impl Compiler {
         self.emit(op, l, c)
     }
 
+    /// Stores `DeclGlobal` metadata in the chunk and returns its index.
+    fn add_decl(&mut self, info: DeclInfo) -> u32 {
+        let f = self.cur_mut();
+        let idx = f.decl_infos.len() as u32;
+        f.decl_infos.push(info);
+        idx
+    }
+
     /// Wraps the current local slot value in a cell in place
     /// (`GetLocal`; `MakeCell`; `SetLocal`).
     fn emit_cell_wrap_slot(&mut self, slot: u16, line: u32, col: u32) {
@@ -1110,18 +1121,15 @@ impl Compiler {
             )?;
             self.emit(OpCode::MakeClosure(closure_const), line, col);
             let name_const = self.string_const(&decl.name);
-            self.emit(
-                OpCode::DeclGlobal {
-                    name: name_const,
-                    is_val: false,
-                    is_temp: false,
-                    read: None,
-                    write: None,
-                    type_tag: None,
-                },
-                line,
-                col,
-            );
+            let decl_idx = self.add_decl(DeclInfo {
+                name: name_const,
+                is_val: false,
+                is_temp: false,
+                read: None,
+                write: None,
+                type_tag: None,
+            });
+            self.emit(OpCode::DeclGlobal(decl_idx), line, col);
             self.globals.insert(
                 decl.name.clone(),
                 GlobalSym {
@@ -1328,18 +1336,15 @@ impl Compiler {
             if let Some(t) = ty {
                 self.emit(OpCode::CheckType(t), line, col);
             }
-            self.emit(
-                OpCode::DeclGlobal {
-                    name: name_const,
-                    is_val,
-                    is_temp,
-                    read,
-                    write,
-                    type_tag: ty,
-                },
-                line,
-                col,
-            );
+            let decl_idx = self.add_decl(DeclInfo {
+                name: name_const,
+                is_val,
+                is_temp,
+                read,
+                write,
+                type_tag: ty,
+            });
+            self.emit(OpCode::DeclGlobal(decl_idx), line, col);
             self.globals.insert(
                 name.to_string(),
                 GlobalSym {
@@ -1731,10 +1736,6 @@ impl Compiler {
                 }
             }
             ExprKind::Call { callee, args } => {
-                self.compile_expr(callee)?;
-                for a in args {
-                    self.compile_expr(a)?;
-                }
                 if args.len() > u16::MAX as usize {
                     return Err(LullError::at(
                         ErrorKind::SyntaxError,
@@ -1743,7 +1744,25 @@ impl Compiler {
                         expr.col,
                     ));
                 }
-                self.emit_here(OpCode::Call(args.len() as u16));
+                // Fused `object.name(args...)`: skips the intermediate
+                // `GetMember` + `BoundMethod` allocation for the common case.
+                if let ExprKind::GetMember { object, name } = &callee.kind {
+                    self.compile_expr(object)?;
+                    for a in args {
+                        self.compile_expr(a)?;
+                    }
+                    let cidx = self.string_const(name);
+                    self.emit_here(OpCode::CallMethod {
+                        name: cidx,
+                        argc: args.len() as u16,
+                    });
+                } else {
+                    self.compile_expr(callee)?;
+                    for a in args {
+                        self.compile_expr(a)?;
+                    }
+                    self.emit_here(OpCode::Call(args.len() as u16));
+                }
             }
             ExprKind::GetMember { object, name } => {
                 self.compile_expr(object)?;
