@@ -329,6 +329,77 @@ return \"missing\"";
 }
 
 #[test]
+fn member_cache_handles_polymorphic_class_switching() {
+    let src = r#"
+var A = class {
+    public var value: Number = 1
+    public function compute(n: Number): Number { return n + self.value }
+}
+var B = class {
+    public var value: Number = 100
+    public function compute(n: Number): Number { return n * 2 + self.value }
+}
+var a = A()
+var b = B()
+var total = 0
+for i = 0, i < 50, i++ {
+    total = total + a.compute(i) + b.compute(i)
+}
+return total
+"#;
+    // sum_{i=0..49} (i+1) + (2i+100) = 1275 + 7450 = 8725
+    let (v, _) = run_ok(src);
+    assert_eq!(v.to_display_string(), "8725");
+}
+
+#[test]
+fn member_cache_keeps_field_visibility_per_class() {
+    let src = r#"
+var Pub = class {
+    public var x: Number = 1
+}
+var Priv = class {
+    private var x: Number = 2
+}
+var p = Pub()
+var q = Priv()
+var errors = 0
+for i = 0, i < 10, i++ {
+    var a = p.x
+    try { var b = q.x } catch e { errors = errors + 1 }
+    var c = p.x
+}
+return toString(p.x) + ":" + toString(errors)
+"#;
+    let (v, _) = run_ok(src);
+    assert_eq!(v.to_display_string(), "1:10");
+}
+
+#[test]
+fn member_cache_handles_same_field_name_with_different_val_and_types() {
+    let src = r#"
+var Mutable = class {
+    public var slot: Number = 1
+}
+var Frozen = class {
+    public val slot: String = "f"
+}
+var m = Mutable()
+var f = Frozen()
+var k = ""
+for i = 0, i < 5, i++ {
+    m.slot = i
+    var a = m.slot
+    var b = f.slot
+    try { f.slot = "g" } catch e { k = e.kind }
+}
+return toString(m.slot) + ":" + f.slot + ":" + k
+"#;
+    let (v, _) = run_ok(src);
+    assert_eq!(v.to_display_string(), "4:f:MutabilityError");
+}
+
+#[test]
 fn class_instance_in_table_and_closure_no_stack_leak() {
     let src = "\
 var C = class {

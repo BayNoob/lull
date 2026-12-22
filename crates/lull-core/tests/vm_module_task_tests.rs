@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lull_core::error::ErrorKind;
-use lull_core::{Engine, LullError, Value};
+use lull_core::{Engine, LullError, Value, View};
 
 fn assert_kind(err: &LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
@@ -109,7 +109,7 @@ var a = import(\"table\")
 var b = import(\"table\")
 return a == b";
     let v = run_ok_host(host, src);
-    assert!(matches!(v, Value::Bool(true)), "expected true: {:?}", v);
+    assert!(matches!(v.view(), View::Bool(true)), "expected true: {:?}", v);
 }
 
 #[test]
@@ -329,12 +329,12 @@ fn engine_register_native_and_builtin_shadowing() {
     engine.register_native("sum3", |_ctx, args| {
         let mut total = 0.0;
         for a in args {
-            match a {
-                Value::Number(n) => total += *n,
-                other => {
+            match a.as_number() {
+                Some(n) => total += n,
+                None => {
                     return Err(LullError::new(
                         ErrorKind::TypeError,
-                        format!("expected Number, found: {}", other.type_name()),
+                        format!("expected Number, found: {}", a.type_name()),
                     ))
                 }
             }
@@ -368,8 +368,8 @@ fn engine_register_fn_zero_to_four_args_and_return_types() {
     let side_effect_c = Arc::clone(&side_effect);
     engine.register_native("record", move |_ctx, args| {
         let mut total = side_effect_c.lock().unwrap();
-        if let Some(Value::Number(n)) = args.first() {
-            *total += *n as i64;
+        if let Some(n) = args.first().and_then(|v| v.as_number()) {
+            *total += n as i64;
         }
         Ok(Value::Number(*total as f64))
     });
@@ -751,7 +751,7 @@ fn examples_module_pair_run_with_mock_host() {
     let main_src = std::fs::read_to_string(root.join("main.lull")).unwrap();
     host.set_module("math_util.lull", &math_src);
     let v = run_ok_host(host.clone(), &main_src);
-    assert!(matches!(v, Value::Nil), "expected nil: {:?}", v);
+    assert!(v.is_nil(), "expected nil: {:?}", v);
     let text = host.text();
     for expected in [
         "Sum: 7",

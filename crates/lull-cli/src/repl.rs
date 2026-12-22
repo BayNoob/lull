@@ -9,7 +9,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use lull_core::{Engine, ReplSession, Value};
+use lull_core::{Engine, ReplSession};
 
 use crate::host::StdHost;
 
@@ -73,7 +73,7 @@ pub fn run() -> ExitCode {
 
 fn evaluate(session: &mut ReplSession, src: &str) {
     match session.eval(src, "<repl>") {
-        Ok(Value::Nil) => {}
+        Ok(v) if v.is_nil() => {}
         Ok(v) => println!("{}", v.to_display_string()),
         Err(e) => eprintln!("{}", e),
     }

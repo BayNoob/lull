@@ -56,7 +56,7 @@ fn main() {
     engine.register_native("sum", |_ctx: &mut NativeCtx, args: &[Value]| {
         let mut total = 0.0;
         for a in args {
-            let Value::Number(n) = a else {
+            let Some(n) = a.as_number() else {
                 return Err(LullError::new(
                     ErrorKind::TypeError,
                     "sum accepts only Number values",
@@ -68,8 +68,8 @@ fn main() {
     });
 
     match engine.run(SCRIPT, "embed.lull") {
-        Ok(Value::Number(n)) if n == 86.0 => {
-            println!("embed ok: result={}", n);
+        Ok(v) if v.as_number() == Some(86.0) => {
+            println!("embed ok: result=86");
         }
         Ok(other) => {
             eprintln!("unexpected result: {}", other.to_display_string());

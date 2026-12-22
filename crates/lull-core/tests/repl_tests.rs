@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use common::RecordingHost;
 use lull_core::error::ErrorKind;
-use lull_core::{Engine, Value};
+use lull_core::Engine;
 
 fn session_with(host: Arc<RecordingHost>) -> (Engine, lull_core::ReplSession) {
     let engine = Engine::new(host);
@@ -21,7 +21,7 @@ fn repl_session_persists_globals_and_returns_last_expression() {
     let (_engine, mut session) = session_with(host.clone());
 
     let v = session.eval("var x = 40", "repl").unwrap();
-    assert!(matches!(v, Value::Nil), "a declaration must return nil");
+    assert!(v.is_nil(), "a declaration must return nil");
     assert_eq!(session.stack_len(), 0);
 
     let v = session.eval("x + 2", "repl").unwrap();
@@ -101,7 +101,7 @@ fn repl_session_print_goes_through_host() {
     let host = RecordingHost::new();
     let (_engine, mut session) = session_with(host.clone());
     let v = session.eval("print(\"hello\")", "repl").unwrap();
-    assert!(matches!(v, Value::Nil));
+    assert!(v.is_nil());
     assert_eq!(host.printed(), vec!["hello".to_string()]);
 }
 
@@ -110,7 +110,7 @@ fn repl_session_last_expression_inside_control_or_block_is_not_leaked() {
     let host = RecordingHost::new();
     let (_engine, mut session) = session_with(host.clone());
     let v = session.eval("if true {\n  print(\"block\")\n}", "repl").unwrap();
-    assert!(matches!(v, Value::Nil));
+    assert!(v.is_nil());
     assert_eq!(host.printed(), vec!["block".to_string()]);
     assert_eq!(session.stack_len(), 0);
 }
@@ -137,7 +137,7 @@ fn repl_session_enforces_temp_write_quota_across_evals() {
 
     session.eval("temp(1, 1) var a = 0", "repl").unwrap();
     let v = session.eval("a = 1", "repl").unwrap();
-    assert!(matches!(v, Value::Nil));
+    assert!(v.is_nil());
     let e = session.eval("a = 2", "repl").unwrap_err();
     assert_eq!(e.kind, ErrorKind::TempExpiredError, "error: {}", e);
     assert_eq!(session.stack_len(), 0);
@@ -186,7 +186,7 @@ fn repl_session_step_budget_is_per_eval() {
     // Each eval takes ~40 steps; if cumulative, the third eval would exceed 100.
     for _ in 0..3 {
         let v = session.eval("for i = 0, i < 5, i++ { }", "repl").unwrap();
-        assert!(matches!(v, Value::Nil));
+        assert!(v.is_nil());
         assert_eq!(session.stack_len(), 0);
     }
 }

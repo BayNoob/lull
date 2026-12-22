@@ -132,10 +132,36 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
         OpCode::IncLocal(s) | OpCode::DecLocal(s) | OpCode::GetIndexLocal(s) => {
             format!("slot {}", s)
         }
-        OpCode::GetMemberLocal { slot, name } => {
+        OpCode::GetMemberLocal { slot, name } | OpCode::SetMemberLocal { slot, name } => {
             let n = chunk.string_const(*name).unwrap_or("?");
             format!("{} (#{}) on slot {}", n, name, slot)
         }
+        OpCode::GetIndexLocals { obj, key } | OpCode::SetIndexLocals { obj, key } => {
+            format!("slots {} {}", obj, key)
+        }
+        OpCode::IncLocalJump { slot, target } | OpCode::DecLocalJump { slot, target } => {
+            format!("slot {} -> {:04}", slot, target)
+        }
+        OpCode::LocalReturnTyped { slot, tag } => {
+            format!("slot {} : {}", slot, tag.as_str())
+        }
+        OpCode::BinReturnTyped { op, tag } => {
+            format!("{} : {}", binop_symbol(*op), tag.as_str())
+        }
+        OpCode::CallGlobalArg(idx) => match chunk.call_args.get(*idx as usize) {
+            Some(info) => {
+                let callee = chunk.string_const(info.name).unwrap_or("?");
+                let arg = match info.kind {
+                    CallArgKind::Local(slot) => format!("slot {}", slot),
+                    CallArgKind::LocalConst { slot, op, cidx } => {
+                        format!("slot {} {} {}", slot, binop_symbol(op), const_label(chunk, cidx))
+                    }
+                    CallArgKind::Const(cidx) => const_label(chunk, cidx),
+                };
+                format!("{} ({})", callee, arg)
+            }
+            None => format!("{} (?)", idx),
+        },
         OpCode::AddConst(i) | OpCode::SubConst(i) | OpCode::MulConst(i)
         | OpCode::DivConst(i) | OpCode::ModConst(i) | OpCode::LtConst(i)
         | OpCode::LeConst(i) | OpCode::GtConst(i) | OpCode::GeConst(i) => {
@@ -144,6 +170,21 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
         OpCode::EqConst(i) | OpCode::NeConst(i) => {
             format!("right = {}", const_label(chunk, *i))
         }
+        OpCode::LocalConstChain(idx) => match chunk.const_chains.get(*idx as usize) {
+            Some(info) => {
+                let mut s = format!("slot {}", info.slot);
+                let n = (info.count as usize).min(info.steps.len());
+                for step in &info.steps[..n] {
+                    s.push_str(&format!(
+                        " {} {}",
+                        binop_symbol(step.op),
+                        crate::value::format_number(step.value)
+                    ));
+                }
+                s
+            }
+            None => format!("{} (?)", idx),
+        },
         OpCode::AddLocal(a, b)
         | OpCode::SubLocal(a, b)
         | OpCode::MulLocal(a, b)
@@ -155,16 +196,26 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
         | OpCode::GeLocal(a, b)
         | OpCode::EqLocal(a, b)
         | OpCode::NeLocal(a, b) => format!("slots {} {}", a, b),
-        OpCode::CmpJump(idx) => match chunk.cmp_jumps.get(*idx as usize) {
-            Some(c) => format!(
-                "{} {} {} -> {:04}",
-                cmp_operand_label(&c.lhs),
-                binop_symbol(c.op),
-                cmp_operand_label(&c.rhs),
-                c.target
-            ),
-            None => format!("{} (?)", idx),
-        },
+        OpCode::CmpJump(idx) | OpCode::CmpJumpRet(idx) => {
+            match chunk.cmp_jumps.get(*idx as usize) {
+                Some(c) => {
+                    let base = format!(
+                        "{} {} {} -> {:04}",
+                        cmp_operand_label(&c.lhs),
+                        binop_symbol(c.op),
+                        cmp_operand_label(&c.rhs),
+                        c.target
+                    );
+                    match c.ret {
+                        Some((slot, tag)) => {
+                            format!("{} | ret slot {} : {}", base, slot, tag.as_str())
+                        }
+                        None => base,
+                    }
+                }
+                None => format!("{} (?)", idx),
+            }
+        }
         OpCode::LoopDelay(s) => format!("slot {}", s),
         OpCode::MakeClosure(i) | OpCode::MakeClass(i) => const_label(chunk, *i),
         OpCode::GetUpvalue(i) | OpCode::SetUpvalue(i) => match proto.upvalues.get(*i as usize) {
@@ -221,7 +272,11 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
             let n = chunk.string_const(*name).unwrap_or("?");
             format!("{} (#{}) argc={}", n, name, argc)
         }
-        OpCode::CheckType(tag) => tag.as_str().to_string(),
+        OpCode::CheckType(tag) | OpCode::ReturnTyped(tag) => tag.as_str().to_string(),
+        OpCode::CheckLocalType { slot, tag } | OpCode::SetLocalChecked { slot, tag } => {
+            format!("slot {} : {}", slot, tag.as_str())
+        }
+        OpCode::ReturnNil => String::new(),
         _ => String::new(),
     }
 }

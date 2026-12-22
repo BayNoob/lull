@@ -11,7 +11,7 @@ use crate::error::{ErrorKind, LullError};
 use crate::fxhash::FxHashMap;
 use crate::table::Table;
 use crate::value::{
-    type_error, BoundNative, GlobalEnv, MethodKind, NativeCtx, NativeFunction, Value,
+    type_error, BoundNative, GlobalEnv, MethodKind, NativeCtx, NativeFunction, Value, View,
 };
 
 fn arity_err(name: &str, expected: &str, got: usize) -> LullError {
@@ -94,9 +94,9 @@ fn builtin_print(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError
 fn builtin_input(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     let prompt: &str = match args.len() {
         0 => "",
-        1 => match &args[0] {
-            Value::String(s) => s,
-            other => return Err(type_error("String", other)),
+        1 => match args[0].view() {
+            View::String(s) => s.as_str(),
+            _ => return Err(type_error("String", &args[0])),
         },
         n => return Err(arity_err("input", "0 or 1 arguments", n)),
     };
@@ -116,29 +116,39 @@ fn builtin_typeof(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullErr
     Ok(Value::from_str(args[0].type_name()))
 }
 
-fn builtin_to_string(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+fn builtin_to_string(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
         return Err(arity_err("toString", "exactly 1 argument", args.len()));
     }
-    Ok(Value::String(args[0].to_display_rc()))
+    let v = &args[0];
+    if let View::Number(n) = v.view() {
+        if n.is_finite() && n.fract() == 0.0 && n.abs() < 1e15 {
+            let key = n as i64;
+            return Ok(ctx
+                .int_cache
+                .borrow_mut()
+                .get_or_insert(key, || Value::String(v.to_display_rc())));
+        }
+    }
+    Ok(Value::String(v.to_display_rc()))
 }
 
 fn builtin_to_number(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     if args.len() != 1 {
         return Err(arity_err("toNumber", "exactly 1 argument", args.len()));
     }
-    match &args[0] {
-        Value::Number(n) => Ok(Value::Number(*n)),
-        Value::String(s) => match s.parse::<f64>() {
+    match args[0].view() {
+        View::Number(n) => Ok(Value::Number(n)),
+        View::String(s) => match s.parse::<f64>() {
             Ok(n) => Ok(Value::Number(n)),
             Err(_) => Ok(Value::Nil),
         },
-        Value::Bool(b) => Ok(Value::Number(if *b { 1.0 } else { 0.0 })),
-        other => Err(LullError::new(
+        View::Bool(b) => Ok(Value::Number(if b { 1.0 } else { 0.0 })),
+        _ => Err(LullError::new(
             ErrorKind::TypeError,
             format!(
                 "toNumber argument must be Number, String or Boolean, found: {}",
-                other.type_name()
+                args[0].type_name()
             ),
         )),
     }
@@ -148,10 +158,10 @@ fn builtin_len(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError>
     if args.len() != 1 {
         return Err(arity_err("len", "exactly 1 argument", args.len()));
     }
-    match &args[0] {
-        Value::String(s) => Ok(Value::Number(s.chars().count() as f64)),
-        Value::Table(t) => Ok(Value::Number(t.borrow().len() as f64)),
-        other => Err(type_error("String or Table", other)),
+    match args[0].view() {
+        View::String(s) => Ok(Value::Number(s.chars().count() as f64)),
+        View::Table(t) => Ok(Value::Number(t.borrow().len() as f64)),
+        _ => Err(type_error("String or Table", &args[0])),
     }
 }
 
@@ -166,7 +176,7 @@ fn builtin_error(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullErro
 }
 
 fn builtin_pairs(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
-    if args.len() == 1 && !matches!(args[0], Value::Table(_)) {
+    if args.len() == 1 && !matches!(args[0].view(), View::Table(_)) {
         return Err(type_error("Table", &args[0]));
     }
     Err(LullError::new(
@@ -183,16 +193,16 @@ fn sleep_arg(name: &str, args: &[Value]) -> Result<f64, LullError> {
     if args.len() != 1 {
         return Err(arity_err(name, "exactly 1 argument", args.len()));
     }
-    let Value::Number(n) = &args[0] else {
+    let View::Number(n) = args[0].view() else {
         return Err(type_error("Number", &args[0]));
     };
-    if n.is_nan() || n.is_infinite() || *n < 0.0 {
+    if n.is_nan() || n.is_infinite() || n < 0.0 {
         return Err(LullError::new(
             ErrorKind::ValueError,
             format!("time.{} duration cannot be negative: {}", name, n),
         ));
     }
-    Ok(*n)
+    Ok(n)
 }
 
 fn builtin_time_sleep(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
@@ -227,9 +237,9 @@ fn builtin_time_os(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullEr
 fn builtin_time_date(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
     match args.len() {
         0 => Ok(Value::from_string(ctx.host.format_date(None))),
-        1 => match &args[0] {
-            Value::String(s) => Ok(Value::from_string(ctx.host.format_date(Some(s)))),
-            other => Err(type_error("String", other)),
+        1 => match args[0].view() {
+            View::String(s) => Ok(Value::from_string(ctx.host.format_date(Some(s.as_str())))),
+            _ => Err(type_error("String", &args[0])),
         },
         n => Err(arity_err("date", "0 or 1 arguments", n)),
     }
@@ -265,28 +275,36 @@ fn builtin_task_channel(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, L
 /// Resolves `.name` to a built-in method kind for the receiver type, if any.
 /// For tables, methods take priority; raw key access is the caller's (VM's) job.
 pub fn builtin_method_kind(receiver: &Value, name: &str) -> Option<MethodKind> {
-    match (receiver, name) {
-        (Value::String(_), "len") => Some(MethodKind::StrLen),
-        (Value::String(_), "upper") => Some(MethodKind::StrUpper),
-        (Value::String(_), "lower") => Some(MethodKind::StrLower),
-        (Value::String(_), "trim") => Some(MethodKind::StrTrim),
-        (Value::String(_), "contains") => Some(MethodKind::StrContains),
-        (Value::Number(_), "toString") => Some(MethodKind::NumToString),
-        (Value::Number(_), "floor") => Some(MethodKind::NumFloor),
-        (Value::Number(_), "ceil") => Some(MethodKind::NumCeil),
-        (Value::Number(_), "abs") => Some(MethodKind::NumAbs),
-        (Value::Table(_), "len") => Some(MethodKind::TblLen),
-        (Value::Table(_), "push") => Some(MethodKind::TblPush),
-        (Value::Table(_), "pop") => Some(MethodKind::TblPop),
-        (Value::Table(_), "hasKey") => Some(MethodKind::TblHasKey),
-        (Value::Table(_), "remove") => Some(MethodKind::TblRemove),
-        (Value::Channel(_), "send") => Some(MethodKind::ChannelSend),
-        (Value::Channel(_), "recv") => Some(MethodKind::ChannelRecv),
-        (Value::Channel(_), "tryRecv") => Some(MethodKind::ChannelTryRecv),
-        (Value::Thread(_), "start") => Some(MethodKind::ThreadStart),
-        (Value::Thread(_), "join") => Some(MethodKind::ThreadJoin),
-        (Value::Thread(_), "cancel") => Some(MethodKind::ThreadCancel),
-        (Value::Thread(_), "status") => Some(MethodKind::ThreadStatus),
+    let kind = match receiver.view() {
+        View::String(_) => 0,
+        View::Number(_) => 1,
+        View::Table(_) => 2,
+        View::Channel(_) => 3,
+        View::Thread(_) => 4,
+        _ => return None,
+    };
+    match (kind, name) {
+        (0, "len") => Some(MethodKind::StrLen),
+        (0, "upper") => Some(MethodKind::StrUpper),
+        (0, "lower") => Some(MethodKind::StrLower),
+        (0, "trim") => Some(MethodKind::StrTrim),
+        (0, "contains") => Some(MethodKind::StrContains),
+        (1, "toString") => Some(MethodKind::NumToString),
+        (1, "floor") => Some(MethodKind::NumFloor),
+        (1, "ceil") => Some(MethodKind::NumCeil),
+        (1, "abs") => Some(MethodKind::NumAbs),
+        (2, "len") => Some(MethodKind::TblLen),
+        (2, "push") => Some(MethodKind::TblPush),
+        (2, "pop") => Some(MethodKind::TblPop),
+        (2, "hasKey") => Some(MethodKind::TblHasKey),
+        (2, "remove") => Some(MethodKind::TblRemove),
+        (3, "send") => Some(MethodKind::ChannelSend),
+        (3, "recv") => Some(MethodKind::ChannelRecv),
+        (3, "tryRecv") => Some(MethodKind::ChannelTryRecv),
+        (4, "start") => Some(MethodKind::ThreadStart),
+        (4, "join") => Some(MethodKind::ThreadJoin),
+        (4, "cancel") => Some(MethodKind::ThreadCancel),
+        (4, "status") => Some(MethodKind::ThreadStatus),
         _ => None,
     }
 }
@@ -342,135 +360,135 @@ pub fn call_method(
 
     match method {
         MethodKind::StrLen => {
-            let Value::String(s) = receiver else {
+            let View::String(s) = receiver.view() else {
                 return Err(type_error("String", receiver));
             };
             Ok(Value::Number(s.chars().count() as f64))
         }
         MethodKind::StrUpper => {
-            let Value::String(s) = receiver else {
+            let View::String(s) = receiver.view() else {
                 return Err(type_error("String", receiver));
             };
             Ok(Value::String(Rc::from(s.to_uppercase().as_str())))
         }
         MethodKind::StrLower => {
-            let Value::String(s) = receiver else {
+            let View::String(s) = receiver.view() else {
                 return Err(type_error("String", receiver));
             };
             Ok(Value::String(Rc::from(s.to_lowercase().as_str())))
         }
         MethodKind::StrTrim => {
-            let Value::String(s) = receiver else {
+            let View::String(s) = receiver.view() else {
                 return Err(type_error("String", receiver));
             };
             Ok(Value::String(Rc::from(s.trim())))
         }
         MethodKind::StrContains => {
-            let Value::String(s) = receiver else {
+            let View::String(s) = receiver.view() else {
                 return Err(type_error("String", receiver));
             };
-            let Value::String(needle) = &args[0] else {
+            let View::String(needle) = args[0].view() else {
                 return Err(type_error("String", &args[0]));
             };
-            Ok(Value::Bool(s.contains(&**needle)))
+            Ok(Value::Bool(s.contains(needle.as_str())))
         }
         MethodKind::NumToString => {
-            let Value::Number(_) = receiver else {
+            let View::Number(_) = receiver.view() else {
                 return Err(type_error("Number", receiver));
             };
             Ok(Value::String(receiver.to_display_rc()))
         }
         MethodKind::NumFloor => {
-            let Value::Number(n) = receiver else {
+            let View::Number(n) = receiver.view() else {
                 return Err(type_error("Number", receiver));
             };
             Ok(Value::Number(n.floor()))
         }
         MethodKind::NumCeil => {
-            let Value::Number(n) = receiver else {
+            let View::Number(n) = receiver.view() else {
                 return Err(type_error("Number", receiver));
             };
             Ok(Value::Number(n.ceil()))
         }
         MethodKind::NumAbs => {
-            let Value::Number(n) = receiver else {
+            let View::Number(n) = receiver.view() else {
                 return Err(type_error("Number", receiver));
             };
             Ok(Value::Number(n.abs()))
         }
         MethodKind::TblLen => {
-            let Value::Table(t) = receiver else {
+            let View::Table(t) = receiver.view() else {
                 return Err(type_error("Table", receiver));
             };
             Ok(Value::Number(t.borrow().len() as f64))
         }
         MethodKind::TblPush => {
-            let Value::Table(t) = receiver else {
+            let View::Table(t) = receiver.view() else {
                 return Err(type_error("Table", receiver));
             };
             t.borrow_mut().push(args[0].clone())?;
             Ok(Value::Nil)
         }
         MethodKind::TblPop => {
-            let Value::Table(t) = receiver else {
+            let View::Table(t) = receiver.view() else {
                 return Err(type_error("Table", receiver));
             };
             Ok(t.borrow_mut().pop())
         }
         MethodKind::TblHasKey => {
-            let Value::Table(t) = receiver else {
+            let View::Table(t) = receiver.view() else {
                 return Err(type_error("Table", receiver));
             };
             Ok(Value::Bool(t.borrow().has(&args[0])?))
         }
         MethodKind::TblRemove => {
-            let Value::Table(t) = receiver else {
+            let View::Table(t) = receiver.view() else {
                 return Err(type_error("Table", receiver));
             };
             t.borrow_mut().remove(&args[0])
         }
         MethodKind::ChannelSend => {
-            let Value::Channel(ch) = receiver else {
+            let View::Channel(ch) = receiver.view() else {
                 return Err(type_error("Channel", receiver));
             };
             crate::task::channel_send(ch, &args[0])?;
             Ok(Value::Nil)
         }
         MethodKind::ChannelRecv => {
-            let Value::Channel(ch) = receiver else {
+            let View::Channel(ch) = receiver.view() else {
                 return Err(type_error("Channel", receiver));
             };
             let env = Rc::new(RefCell::new(GlobalEnv::new()));
             crate::task::channel_recv(ch, &env)
         }
         MethodKind::ChannelTryRecv => {
-            let Value::Channel(ch) = receiver else {
+            let View::Channel(ch) = receiver.view() else {
                 return Err(type_error("Channel", receiver));
             };
             let env = Rc::new(RefCell::new(GlobalEnv::new()));
             crate::task::channel_try_recv(ch, &env)
         }
         MethodKind::ThreadStart => {
-            let Value::Thread(th) = receiver else {
+            let View::Thread(th) = receiver.view() else {
                 return Err(type_error("Thread", receiver));
             };
             th.start()?;
             Ok(Value::Nil)
         }
         MethodKind::ThreadJoin => {
-            let Value::Thread(th) = receiver else {
+            let View::Thread(th) = receiver.view() else {
                 return Err(type_error("Thread", receiver));
             };
             th.join()
         }
         MethodKind::ThreadCancel => {
-            let Value::Thread(th) = receiver else {
+            let View::Thread(th) = receiver.view() else {
                 return Err(type_error("Thread", receiver));
             };
             th.cancel()
         }
         MethodKind::ThreadStatus => {
-            let Value::Thread(th) = receiver else {
+            let View::Thread(th) = receiver.view() else {
                 return Err(type_error("Thread", receiver));
             };
             Ok(Value::from_str(th.status()))

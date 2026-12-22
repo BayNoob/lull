@@ -7,7 +7,9 @@
 //! Phase 2: `host`, `value`, `table`, `bytecode`, `compiler`, `vm`, `stdlib`,
 //! `disasm`, `Engine` API.
 
-#![forbid(unsafe_code)]
+//! `unsafe` is denied crate-wide except for the NaN-boxing in `value.rs`
+//! (which carries its own scoped `#[allow(unsafe_code)]`).
+#![deny(unsafe_code)]
 
 pub mod ast;
 pub mod bytecode;
@@ -41,6 +43,7 @@ pub use parser::parse;
 pub use table::{Table, TableKey};
 pub use token::{Token, TokenKind};
 pub use value::{
-    format_number, Closure, GlobalEnv, GlobalSlot, GlobalTemp, NativeCtx, NativeFunction, Value,
+    format_number, Closure, GlobalEnv, GlobalSlot, GlobalTemp, LStr, NativeCtx, NativeFunction,
+    Value, View,
 };
 pub use vm::Vm;

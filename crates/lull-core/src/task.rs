@@ -17,7 +17,7 @@ use crate::bytecode::FunctionProto;
 use crate::error::{ErrorKind, LullError};
 use crate::host::Host;
 use crate::table::Table;
-use crate::value::{Closure, GlobalEnv, NativeFunction, Value};
+use crate::value::{Closure, GlobalEnv, NativeFunction, Value, View};
 
 // ----------------------------------------------------------------------
 // SendableValue
@@ -73,7 +73,7 @@ impl SendableValue {
                     ups.push(Rc::new(RefCell::new(u.to_value(env)?)));
                 }
                 Ok(Value::Closure(Rc::new(Closure {
-                    proto: sc.proto.clone(),
+                    proto: Rc::new((*sc.proto).clone()),
                     upvalues: ups.into(),
                     env: env.clone(),
                 })))
@@ -89,18 +89,18 @@ pub fn to_sendable(value: &Value) -> Result<SendableValue, LullError> {
 }
 
 fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableValue, LullError> {
-    match value {
-        Value::Nil => Ok(SendableValue::Nil),
-        Value::Bool(b) => Ok(SendableValue::Bool(*b)),
-        Value::Number(n) => Ok(SendableValue::Number(*n)),
-        Value::String(s) => Ok(SendableValue::String(s.to_string())),
-        Value::Cell(cell) => {
+    match value.view() {
+        View::Nil => Ok(SendableValue::Nil),
+        View::Bool(b) => Ok(SendableValue::Bool(b)),
+        View::Number(n) => Ok(SendableValue::Number(n)),
+        View::String(s) => Ok(SendableValue::String(s.as_str().to_string())),
+        View::Cell(cell) => {
             // Upvalue cell: the value inside is copied.
-            let inner = cell.borrow();
+            let inner = cell.borrow().clone();
             value_to_sendable(&inner, stack)
         }
-        Value::Table(t) => {
-            let key = Rc::as_ptr(t) as *const () as usize;
+        View::Table(t) => {
+            let key = t as *const RefCell<Table> as *const () as usize;
             if stack.contains(&key) {
                 return Err(LullError::new(
                     ErrorKind::RuntimeError,
@@ -118,23 +118,23 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
             stack.pop();
             Ok(SendableValue::Table(out))
         }
-        Value::Channel(ch) => Ok(SendableValue::Channel(ch.shared.clone())),
-        Value::Closure(cl) => {
+        View::Channel(ch) => Ok(SendableValue::Channel(ch.shared.clone())),
+        View::Closure(cl) => {
             let mut upvalues = Vec::with_capacity(cl.upvalues.len());
             for up in cl.upvalues.iter() {
-                let inner = up.borrow();
+                let inner = up.borrow().clone();
                 upvalues.push(value_to_sendable(&inner, stack)?);
             }
             Ok(SendableValue::Closure(SendableClosure {
-                proto: cl.proto.clone(),
+                proto: Arc::new((*cl.proto).clone()),
                 upvalues,
             }))
         }
-        other => Err(LullError::new(
+        _ => Err(LullError::new(
             ErrorKind::RuntimeError,
             format!(
                 "{} value cannot cross a thread boundary",
-                other.type_name()
+                value.type_name()
             ),
         )),
     }
@@ -152,7 +152,7 @@ pub fn create_thread(
     args: &[Value],
     res: ThreadResources,
 ) -> Result<Value, LullError> {
-    let Value::Closure(cl) = callee else {
+    let View::Closure(cl) = callee.view() else {
         return Err(LullError::new(
             ErrorKind::TypeError,
             format!(
@@ -167,7 +167,7 @@ pub fn create_thread(
         upvalues.push(value_to_sendable(&inner, &mut Vec::new())?);
     }
     let sc = SendableClosure {
-        proto: cl.proto.clone(),
+        proto: Arc::new((*cl.proto).clone()),
         upvalues,
     };
     let mut sargs = Vec::with_capacity(args.len());

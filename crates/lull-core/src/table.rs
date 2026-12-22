@@ -1,20 +1,19 @@
 //! Dual-storage unified `Table` (SPEC §6).
 //!
 //! - Non-negative finite integer `Number` keys (`0, 1, 2...`) live in a flat
-//!   `Vec<Option<Value>>` array.
+//!   `Vec<Value>` array (8 bytes per slot; holes use the internal `Empty` tag).
 //! - Every other `Number` key (negative, fractional) and all `String` keys
 //!   live in a `Vec + HashMap` map that preserves insertion order.
 //! - `0` (`Number`) and `"0"` (`String`) never collide.
 //! - Assigning `nil` deletes the key.
 //! - A `NaN` / `Infinity` key raises `ValueError`; a key that is not String/Number raises `TypeError`.
 
-use std::collections::hash_map::Entry;
 use std::fmt;
 use std::rc::Rc;
 
 use crate::error::{ErrorKind, LullError};
 use crate::fxhash::FxHashMap;
-use crate::value::Value;
+use crate::value::{LStr, Value, View};
 
 /// Table key: `String` or `Number` (bit pattern).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -33,12 +32,6 @@ impl TableKey {
     }
 }
 
-/// Key classification.
-enum KeyClass {
-    Array(usize),
-    Map(TableKey),
-}
-
 /// Converts a non-negative finite integer `Number` value into an array index.
 /// `-0.0` is also treated as `0`.
 fn array_index(n: f64) -> Option<usize> {
@@ -49,41 +42,43 @@ fn array_index(n: f64) -> Option<usize> {
     }
 }
 
-fn classify_key(key: &Value) -> Result<KeyClass, LullError> {
-    match key {
-        Value::Number(n) => {
-            if n.is_nan() || n.is_infinite() {
-                return Err(LullError::new(
-                    ErrorKind::ValueError,
-                    format!("invalid table key: {}", n),
-                ));
-            }
-            match array_index(*n) {
-                Some(i) => Ok(KeyClass::Array(i)),
-                None => {
-                    // `-0.0` already falls to 0 in array_index; normalize anyway.
-                    let bits = if *n == 0.0 { 0.0f64.to_bits() } else { n.to_bits() };
-                    Ok(KeyClass::Map(TableKey::NumberBits(bits)))
-                }
-            }
-        }
-        Value::String(s) => Ok(KeyClass::Map(TableKey::String(s.clone()))),
-        other => Err(LullError::new(
-            ErrorKind::TypeError,
-            format!(
-                "table key must be String or Number, found: {}",
-                other.type_name()
-            ),
-        )),
+fn check_finite_key(n: f64) -> Result<(), LullError> {
+    if n.is_nan() || n.is_infinite() {
+        return Err(LullError::new(
+            ErrorKind::ValueError,
+            format!("invalid table key: {}", n),
+        ));
     }
+    Ok(())
+}
+
+fn number_bits(n: f64) -> u64 {
+    if n == 0.0 {
+        0.0f64.to_bits()
+    } else {
+        n.to_bits()
+    }
+}
+
+fn invalid_key_error(key: &Value) -> LullError {
+    LullError::new(
+        ErrorKind::TypeError,
+        format!(
+            "table key must be String or Number, found: {}",
+            key.type_name()
+        ),
+    )
 }
 
 /// Unified table data.
 #[derive(Default)]
 pub struct Table {
-    array: Vec<Option<Value>>,
+    array: Vec<Value>,
     map: Vec<(TableKey, Value)>,
-    map_index: FxHashMap<TableKey, usize>,
+    /// String and non-array number keys point into `map`. Two separate maps
+    /// let string lookups borrow `&str` directly (no `Rc` clone on lookup/update).
+    str_index: FxHashMap<Rc<str>, usize>,
+    num_index: FxHashMap<u64, usize>,
     count: usize,
 }
 
@@ -103,76 +98,132 @@ impl Table {
 
     /// Does the key exist? An invalid key type raises `TypeError`; NaN/Infinity raises `ValueError`.
     pub fn has(&self, key: &Value) -> Result<bool, LullError> {
-        match classify_key(key)? {
-            KeyClass::Array(i) => Ok(i < self.array.len() && self.array[i].is_some()),
-            KeyClass::Map(k) => Ok(self.map_index.contains_key(&k)),
+        match key.view() {
+            View::Number(n) => {
+                check_finite_key(n)?;
+                Ok(match array_index(n) {
+                    Some(i) => i < self.array.len() && !self.array[i].is_empty(),
+                    None => self.num_index.contains_key(&number_bits(n)),
+                })
+            }
+            View::String(s) => Ok(self.str_index.contains_key(s.as_str())),
+            _ => Err(invalid_key_error(key)),
         }
     }
 
     /// Reads a key; returns `nil` when absent.
     pub fn get(&self, key: &Value) -> Result<Value, LullError> {
-        match classify_key(key)? {
-            KeyClass::Array(i) => Ok(self
-                .array
-                .get(i)
-                .and_then(|slot| slot.clone())
-                .unwrap_or(Value::Nil)),
-            KeyClass::Map(k) => Ok(self
-                .map_index
-                .get(&k)
-                .map(|&idx| self.map[idx].1.clone())
-                .unwrap_or(Value::Nil)),
+        match key.view() {
+            View::Number(n) => {
+                check_finite_key(n)?;
+                Ok(match array_index(n) {
+                    Some(i) => self.get_array_index(i),
+                    None => self.get_num_index(number_bits(n)),
+                })
+            }
+            View::String(s) => Ok(self.get_str(s.as_str())),
+            _ => Err(invalid_key_error(key)),
         }
     }
 
     /// Writes a key. A `nil` value deletes the key.
     pub fn set(&mut self, key: Value, value: Value) -> Result<(), LullError> {
-        match classify_key(&key)? {
-            KeyClass::Array(i) => {
-                if matches!(value, Value::Nil) {
-                    if i < self.array.len() && self.array[i].is_some() {
-                        self.array[i] = None;
-                        self.count -= 1;
-                        self.trim_array();
-                    }
-                } else {
-                    if i >= self.array.len() {
-                        self.array.resize(i + 1, None);
-                    }
-                    if self.array[i].is_none() {
-                        self.count += 1;
-                    }
-                    self.array[i] = Some(value);
+        match key.view() {
+            View::Number(n) => {
+                check_finite_key(n)?;
+                match array_index(n) {
+                    Some(i) => self.set_array_index(i, value),
+                    None => self.set_num_entry(number_bits(n), value),
                 }
                 Ok(())
             }
-            KeyClass::Map(k) => {
-                if matches!(value, Value::Nil) {
-                    if let Some(idx) = self.map_index.remove(&k) {
-                        self.map.remove(idx);
-                        self.count -= 1;
-                        // Update indices shifted by the removal.
-                        for (j, (mk, _)) in self.map.iter().enumerate().skip(idx) {
-                            self.map_index.insert(mk.clone(), j);
-                        }
-                    }
+            View::String(s) => {
+                if value.is_nil() {
+                    self.delete_str(s.as_str());
+                } else if let Some(&idx) = self.str_index.get(s.as_str()) {
+                    self.map[idx].1 = value;
                 } else {
-                    // One hash lookup for both the update and the insert path.
+                    let rc = s.rc().clone();
                     let idx = self.map.len();
-                    match self.map_index.entry(k) {
-                        Entry::Occupied(e) => {
-                            let slot = *e.get();
-                            self.map[slot].1 = value;
-                        }
-                        Entry::Vacant(e) => {
-                            let key = e.key().clone();
-                            e.insert(idx);
-                            self.map.push((key, value));
-                            self.count += 1;
-                        }
-                    }
+                    self.str_index.insert(rc.clone(), idx);
+                    self.map.push((TableKey::String(rc), value));
+                    self.count += 1;
                 }
                 Ok(())
+            }
+            _ => Err(invalid_key_error(&key)),
+        }
+    }
+
+    /// Reads a string key without cloning it on lookup.
+    #[inline]
+    pub fn get_str(&self, key: &str) -> Value {
+        self.str_index
+            .get(key)
+            .map(|&idx| self.map[idx].1.clone())
+            .unwrap_or(Value::Nil)
+    }
+
+    /// Fast path used by the VM for string-keyed writes: no key clone unless inserted.
+    #[inline]
+    pub fn set_str(&mut self, key: &LStr, value: Value) {
+        let s = key.as_str();
+        if value.is_nil() {
+            self.delete_str(s);
+        } else if let Some(&idx) = self.str_index.get(s) {
+            self.map[idx].1 = value;
+        } else {
+            let rc = key.rc().clone();
+            let idx = self.map.len();
+            self.str_index.insert(rc.clone(), idx);
+            self.map.push((TableKey::String(rc), value));
+            self.count += 1;
+        }
+    }
+
+    fn get_num_index(&self, bits: u64) -> Value {
+        self.num_index
+            .get(&bits)
+            .map(|&idx| self.map[idx].1.clone())
+            .unwrap_or(Value::Nil)
+    }
+
+    fn set_num_entry(&mut self, bits: u64, value: Value) {
+        if value.is_nil() {
+            if let Some(idx) = self.num_index.remove(&bits) {
+                self.remove_map_at(idx);
+            }
+            return;
+        }
+        if let Some(&idx) = self.num_index.get(&bits) {
+            self.map[idx].1 = value;
+        } else {
+            let idx = self.map.len();
+            self.num_index.insert(bits, idx);
+            self.map.push((TableKey::NumberBits(bits), value));
+            self.count += 1;
+        }
+    }
+
+    fn delete_str(&mut self, key: &str) {
+        if let Some(idx) = self.str_index.remove(key) {
+            self.remove_map_at(idx);
+        }
+    }
+
+    /// Removes `map[idx]` (its index entry was already removed) and reindexes
+    /// the entries shifted down by the removal.
+    fn remove_map_at(&mut self, idx: usize) {
+        self.map.remove(idx);
+        self.count -= 1;
+        for (j, (mk, _)) in self.map.iter().enumerate().skip(idx) {
+            match mk {
+                TableKey::String(s) => {
+                    self.str_index.insert(s.clone(), j);
+                }
+                TableKey::NumberBits(b) => {
+                    self.num_index.insert(*b, j);
+                }
             }
         }
     }
@@ -180,7 +231,7 @@ impl Table {
     /// Deletes a key and returns the previous value (`nil` when absent).
     pub fn remove(&mut self, key: &Value) -> Result<Value, LullError> {
         let old = self.get(key)?;
-        if !matches!(old, Value::Nil) {
+        if !old.is_nil() {
             self.set(key.clone(), Value::Nil)?;
         }
         Ok(old)
@@ -188,44 +239,46 @@ impl Table {
 
     /// Appends an element to the end of the array (one past the highest index).
     pub fn push(&mut self, value: Value) -> Result<(), LullError> {
-        self.array.push(Some(value));
+        self.array.push(value);
         self.count += 1;
         Ok(())
     }
 
     /// Fast path for a non-negative integer index (`.(expr)` with a Number key).
     /// Skips key classification entirely.
+    #[inline]
     pub fn get_array_index(&self, i: usize) -> Value {
-        self.array
-            .get(i)
-            .and_then(|slot| slot.clone())
-            .unwrap_or(Value::Nil)
+        match self.array.get(i) {
+            Some(v) if !v.is_empty() => v.clone(),
+            _ => Value::Nil,
+        }
     }
 
     /// Fast path for `.(expr) = value` with a non-negative integer Number key.
+    #[inline]
     pub fn set_array_index(&mut self, i: usize, value: Value) {
-        if matches!(value, Value::Nil) {
-            if i < self.array.len() && self.array[i].is_some() {
-                self.array[i] = None;
+        if value.is_nil() {
+            if i < self.array.len() && !self.array[i].is_empty() {
+                self.array[i] = Value::Empty;
                 self.count -= 1;
                 self.trim_array();
             }
         } else {
             if i >= self.array.len() {
-                self.array.resize(i + 1, None);
+                self.array.resize(i + 1, Value::Empty);
             }
-            if self.array[i].is_none() {
+            if self.array[i].is_empty() {
                 self.count += 1;
             }
-            self.array[i] = Some(value);
+            self.array[i] = value;
         }
     }
 
     /// Pops the last occupied element in the array; returns `nil` when empty.
     pub fn pop(&mut self) -> Value {
         while let Some(last) = self.array.last() {
-            if last.is_some() {
-                let v = self.array.pop().and_then(|x| x).unwrap_or(Value::Nil);
+            if !last.is_empty() {
+                let v = self.array.pop().unwrap_or(Value::Nil);
                 self.count -= 1;
                 return v;
             }
@@ -236,7 +289,7 @@ impl Table {
 
     /// Trims empty slots at the end of the array (does not change observable behavior).
     fn trim_array(&mut self) {
-        while matches!(self.array.last(), Some(None)) {
+        while matches!(self.array.last(), Some(v) if v.is_empty()) {
             self.array.pop();
         }
     }
@@ -246,8 +299,8 @@ impl Table {
     pub fn snapshot_pairs(&self) -> Vec<(Value, Value)> {
         let mut out = Vec::with_capacity(self.count);
         for (i, slot) in self.array.iter().enumerate() {
-            if let Some(v) = slot {
-                out.push((Value::Number(i as f64), v.clone()));
+            if !slot.is_empty() {
+                out.push((Value::Number(i as f64), slot.clone()));
             }
         }
         for (k, v) in &self.map {
@@ -258,8 +311,7 @@ impl Table {
 
     /// Does a string key exist in the map section? (Testing / debugging.)
     pub fn has_map_string(&self, key: &str) -> bool {
-        self.map_index
-            .contains_key(&TableKey::String(Rc::from(key)))
+        self.str_index.contains_key(key)
     }
 }
 

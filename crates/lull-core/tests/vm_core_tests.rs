@@ -5,7 +5,6 @@ mod common;
 
 use common::*;
 use lull_core::error::ErrorKind;
-use lull_core::Value;
 
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
@@ -696,7 +695,7 @@ fn max_steps_stops_infinite_loop() {
 fn max_steps_allows_finite_program() {
     let (res, _host, stack_len) = run_with_steps("var x = 1 + 2\nreturn x", Some(1000));
     match res {
-        Ok(Value::Number(n)) => assert_eq!(n, 3.0),
+        Ok(v) => assert_eq!(v.as_number(), Some(3.0)),
         other => panic!("unexpected result: {:?}", other),
     }
     assert_eq!(stack_len, 0);
@@ -738,6 +737,354 @@ fn disasm_contains_expected_fields() {
     // Line:column info is present.
     assert!(text.contains("; 1:9"), "disasm:\n{}", text);
     assert!(text.contains("; 2:1"), "disasm:\n{}", text);
+}
+
+// ----------------------------------------------------------------------
+// Turbo-pass semantics: `%`, NaN / -0, EMPTY, try/catch cleanup,
+// superinstructions and caches
+// ----------------------------------------------------------------------
+
+#[test]
+fn modulo_operator_matches_float_truncation_in_script() {
+    let src = "\
+var a = (-7) % 3
+var b = 7 % (-3)
+var c = (-7) % (-3)
+var d = 5.5 % 2
+var n1 = 7 % 0
+var n2 = 0 / 0
+var inf = 2 / 0
+var z = (-6) % 3
+if a == -1 and b == 1 and c == -1 and d == 1.5 and n1 != n1 and n2 != n2 and inf > 1000000 and z == 0 and (1 / z) < 0 and (1 / (6 % 3)) > 0 {
+    return \"ok\"
+}
+return \"bad\"";
+    assert_eq!(eval_str(src), "ok");
+}
+
+#[test]
+fn negative_infinity_survives_computed_division_and_modulo() {
+    let src = "\
+var z = (-6) % 3
+var neginf = 1 / z
+var div = (-2) / 0
+var m = neginf % 2
+var flipped = neginf / -1
+if typeof(z) != \"Number\" or not (z == 0) or not ((1 / z) < 0) {
+    return \"zero-sign\"
+}
+if typeof(neginf) != \"Number\" or not (neginf < 0) or not (neginf == div) {
+    return \"neg-inf\"
+}
+if neginf == nil or not (neginf == neginf) or not (neginf != nil) {
+    return \"alias\"
+}
+if m == m then { return \"mod-nan\" }
+if not (flipped > 0) then { return \"flip\" }
+return \"ok\"";
+    assert_eq!(eval_str(src), "ok");
+}
+
+#[test]
+fn nan_and_negative_zero_are_never_spoofed_by_computed_values() {
+    let src = "\
+var nan = 0 / 0
+var neg = (-6) % 3
+var typ = typeof(nan)
+var is_nil = nan == nil
+var is_neg = nan == -999
+if nan == nan {
+    return \"nan-eq\"
+}
+if typ != \"Number\" or is_nil or is_neg {
+    return \"spoofed\"
+}
+if not (neg == 0) or not ((1 / neg) < 0) {
+    return \"sign\"
+}
+return \"ok\"";
+    assert_eq!(eval_str(src), "ok");
+}
+
+#[test]
+fn empty_array_holes_never_leak_to_script() {
+    let src = r#"
+var t = [10, 20, 30]
+var removed = t.remove(1)
+var hole = t.(1)
+var missing = t.(42)
+var k = "absent"
+var none = t.(k)
+var keys = 0
+for key, value in pairs(t) { keys = keys + 1 }
+var hole_type = typeof(t.(1))
+var none_type = typeof(t.(k))
+t.(k) = 42
+t.(k) = nil
+var after = t.hasKey(k)
+t.(0) = nil
+return toString(removed) + ":" + toString(hole) + ":" + hole_type + ":" + typeof(missing) + ":" + none_type + ":" + toString(keys) + ":" + toString(t.len()) + ":" + toString(after) + ":" + toString(t.(0))
+"#;
+    assert_eq!(eval_str(src), "20:nil:nil:nil:nil:2:1:false:nil");
+}
+
+#[test]
+fn try_catch_and_returns_release_heap_values_without_leaks() {
+    let src = r#"
+var caught = 0
+for i = 0, i < 100, i++ {
+    try {
+        var s = "s" + toString(i)
+        var tbl = [s, [i], name = s]
+        var f = { return tbl.(0) + "!" }
+        error("boom " + f())
+    } catch e {
+        caught = caught + 1
+    }
+}
+function g(n) {
+    try {
+        var t = [n, [n + 1]]
+        if n > 0 { error("x" + toString(n)) }
+        return t.(0)
+    } catch e {
+        return -1
+    }
+}
+var total = 0
+for i = 0, i < 50, i++ { total = total + g(i) }
+return toString(caught) + ":" + toString(total)
+"#;
+    // g(0) = 0, g(1..49) each -1 => -49
+    assert_eq!(eval_str(src), "100:-49");
+}
+
+#[test]
+fn and_or_leave_exactly_one_value_and_keep_short_circuit() {
+    let src = r#"
+var x = 1
+var a = x == 1 and x < 2
+var b = x == 2 or x == 1
+var c = false and true
+var d = true or false
+var e = nil or "fallback"
+var f = "left" and "right"
+if x == 1 and x < 2 { a = a } else { a = false }
+if x == 2 or x == 1 { b = b } else { b = false }
+var calls = 0
+var side = { calls = calls + 1; return true }
+var short_and = false and side()
+var short_or = true or side()
+var after = 7
+return toString(a) + ":" + toString(b) + ":" + toString(c) + ":" + toString(d) + ":" + e + ":" + f + ":" + toString(short_and) + ":" + toString(short_or) + ":" + toString(calls) + ":" + toString(after) + ":" + toString(x)
+"#;
+    assert_eq!(
+        eval_str(src),
+        "true:true:false:true:fallback:right:false:true:0:7:1"
+    );
+}
+
+#[test]
+fn and_or_in_loop_with_local_var_keeps_stack_depth_stable() {
+    // Regression for the `stress_check.lull` shape: local `var`s inside a
+    // loop whose `if` condition uses `and`/`or` plus a closure call. Before
+    // the compiler `Pop` fix, the truthy/falsy fallthrough left the left
+    // operand on the stack and every iteration grew the stack, shifting
+    // locals and eventually failing with `invalid local slot`.
+    let src = r#"
+var Counter = class {
+    public var n: Number = 1
+    public function bump(): Number { self.n = self.n + 1; return self.n }
+}
+var obj = Counter()
+var acc = 0
+var bumps = 0
+var hits = 0
+var falses = 0
+for i = 0, i < 100, i++ {
+    var a = 28 + i
+    var b = 0
+    if a >= 30 and b == 0 {
+        b = obj.bump()
+        bumps = bumps + 1
+    }
+    var c = b == 0 or a >= 30
+    if c { hits = hits + 1 }
+    var d = b > 0 and a > 0
+    if not d { falses = falses + 1 }
+    acc = acc + b
+}
+return toString(acc) + ":" + toString(obj.n) + ":" + toString(bumps) + ":" + toString(hits) + ":" + toString(falses)
+"#;
+    // i=0,1: a=28,29 -> no bump; i=2..99: bump 98 times (b=2..99).
+    // acc = sum(2..99) = 4949, obj.n = 99, hits = 100, falses = 2.
+    assert_eq!(eval_str(src), "4949:99:98:100:2");
+}
+
+#[test]
+fn local_const_chain_over_three_steps_falls_back_cleanly() {
+    // More than three `(op, const)` steps must split into a 3-step chain
+    // plus normal codegen without indexing out of the 3-slot metadata.
+    let src = r#"
+var x: Number = 2
+var a = x * 2 + 3 - 4 + 5
+var b = x + 1 + 2 + 3 + 4 + 5
+var c = x % 100 + 1 - 2 * 3 / 4
+return toString(a) + ":" + toString(b) + ":" + toString(c)
+"#;
+    // a = ((2*2+3-4)+5) = 8; b = 2+1+2+3+4+5 = 17;
+    // c = (2 % 100) + 1 - (2 * 3 / 4) = 2 + 1 - 1.5 = 1.5
+    assert_eq!(eval_str(src), "8:17:1.5");
+}
+
+#[test]
+fn local_const_chain_matches_left_fold_and_falls_back() {
+    let src = r#"
+var x: Number = 10
+var a = x * 3 + 7 % 97
+var b = x + 1 + 2
+var c = x % 4 - 1
+var d = x / 4 * 2
+var e = x - 1 - 2 - 3 - 4
+var f = x % 0
+var q = x / 0
+if f != f and q > 1000000 {
+    return toString(a) + "," + toString(b) + "," + toString(c) + "," + toString(d) + "," + toString(e)
+}
+return "nan-inf"
+"#;
+    assert_eq!(eval_str(src), "37,13,1,5,0");
+}
+
+#[test]
+fn local_const_chain_type_errors_are_catchable_and_clean() {
+    let src = r#"
+var t = [1]
+var kind = ""
+try { var y = t + 1 + 2 } catch e { kind = e.kind }
+var s = "a"
+try { var z = s * 2 + 1 } catch e { kind = kind + ":" + e.kind }
+return kind
+"#;
+    assert_eq!(eval_str(src), "TypeError:TypeError");
+    rt_err("var s = \"a\"\nreturn s + 1 + 2", ErrorKind::TypeError);
+    rt_err("var s = \"a\"\nreturn s * 2 + 1", ErrorKind::TypeError);
+}
+
+#[test]
+fn set_local_checked_rejects_wrong_type_without_mutating() {
+    let src = r#"
+var n: Number = 1
+var bad = "x"
+var kind = ""
+try { n = bad } catch e { kind = e.kind }
+var after_error = n
+n = 2
+return toString(after_error) + ":" + toString(n) + ":" + kind
+"#;
+    assert_eq!(eval_str(src), "1:2:TypeError");
+    rt_err("var n: Number = 1\nvar bad = true\nn = bad\nreturn n", ErrorKind::TypeError);
+}
+
+#[test]
+fn cmp_jump_ret_handles_typed_params_and_folded_return() {
+    let src = r#"
+function choose(n: Number): Number {
+    if n > 0 { return n }
+    return -n
+}
+var total = 0
+for i = -3, i <= 3, i++ { total = total + choose(i) }
+return toString(choose(7)) + ":" + toString(total)
+"#;
+    assert_eq!(eval_str(src), "7:12");
+    // Typed argument mismatch is still rejected.
+    let bad = "function choose(n: Number): Number {\n    if n > 0 { return n }\n    return -n\n}\nreturn choose(\"x\")";
+    let e = run_err(bad);
+    assert_kind(&e, ErrorKind::TypeError, bad);
+    // The folded check must carry the condition's line, not (0, 0).
+    assert_eq!(e.line, Some(2), "error line: {:?} ({})", e.line, e);
+}
+
+#[test]
+fn loop_back_edge_superinstructions_respect_step_budget() {
+    let inc = "var s = 0\nfor i = 0, i < 100000, i++ { s = s + i }\nreturn s";
+    let (res, _host, stack_len) = run_with_steps(inc, Some(30));
+    let err = res.expect_err("expected step limit on INC_LOCAL_JUMP loop");
+    assert_eq!(err.kind, ErrorKind::RuntimeError);
+    assert!(err.message.contains("step limit"), "message: {}", err.message);
+    assert_eq!(stack_len, 0, "stack must be empty after step limit");
+
+    let dec = "var s = 0\nfor i = 100000, i > 0, i-- { s = s + i }\nreturn s";
+    let (res, _host, stack_len) = run_with_steps(dec, Some(30));
+    let err = res.expect_err("expected step limit on DEC_LOCAL_JUMP loop");
+    assert_eq!(err.kind, ErrorKind::RuntimeError);
+    assert!(err.message.contains("step limit"), "message: {}", err.message);
+    assert_eq!(stack_len, 0, "stack must be empty after step limit");
+
+    assert_eq!(eval_str("var s = 0\nfor i = 0, i < 10, i++ { s = s + i }\nreturn s"), "45");
+    assert_eq!(eval_str("var s = 0\nfor i = 10, i > 0, i-- { s = s + i }\nreturn s"), "55");
+}
+
+#[test]
+fn call_global_arg_covers_native_closure_const_and_errors() {
+    let src = r#"
+function dbl(n: Number): Number { return n * 2 }
+var x = 5
+var a = dbl(x + 1)
+var b = toString(x * 3)
+var c = dbl(x)
+var total = 0
+for i = 0, i < 5, i++ { total = total + dbl(i) }
+return toString(a) + ":" + b + ":" + toString(c) + ":" + toString(total)
+"#;
+    assert_eq!(eval_str(src), "12:15:10:20");
+
+    let e = run_err("return nope(1)");
+    assert_kind(&e, ErrorKind::RuntimeError, "return nope(1)");
+    assert!(e.message.contains("undefined"), "message: {}", e.message);
+
+    let e = run_err("global var g = 5\nreturn g(1)");
+    assert_kind(&e, ErrorKind::TypeError, "global var g = 5\nreturn g(1)");
+}
+
+#[test]
+fn set_index_locals_string_numeric_and_captured_fallbacks() {
+    let src = r#"
+var t = []
+var key: String = "alpha"
+var idx: Number = 0
+var captured = 0
+var bump = { captured = captured + 1; return "dyn" + toString(captured) }
+t.(key) = 10
+t.(idx) = 20
+t.(bump()) = 30
+t.(1 + 1) = 40
+t.(key) = t.(key) + 1
+var missing = t.("nope")
+return toString(t.alpha) + ":" + toString(t.(0)) + ":" + toString(t.dyn1) + ":" + toString(t.(2)) + ":" + typeof(missing) + ":" + toString(captured)
+"#;
+    assert_eq!(eval_str(src), "11:20:30:40:nil:1");
+
+    // Captured object and key skip the fused opcode and use the generic path.
+    let captured = r#"
+var t = []
+var k = "a"
+var setter = { k = "b"; t.(k) = 7; return 0 }
+setter()
+var getter = { return t.(k) }
+var outer_set = 0
+var bump = { k = "c"; return 0 }
+bump()
+t.(k) = 9
+return toString(getter()) + ":" + toString(t.(k)) + ":" + toString(outer_set)
+"#;
+    // setter writes "b"=7, bump changes key to "c", outer writes "c"=9.
+    assert_eq!(eval_str(captured), "9:9:0");
+
+    // Error paths: non-table receiver and invalid key type.
+    rt_err("var n = 5\nvar k = \"a\"\nn.(k) = 1", ErrorKind::TypeError);
+    rt_err("var t = []\nvar k = true\nt.(k) = 1", ErrorKind::TypeError);
 }
 
 #[test]

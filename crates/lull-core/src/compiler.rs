@@ -89,6 +89,8 @@ struct FnState {
     lines: Vec<(u32, u32)>,
     decl_infos: Vec<DeclInfo>,
     cmp_jumps: Vec<CmpJumpInfo>,
+    call_args: Vec<CallArgInfo>,
+    const_chains: Vec<ConstChainInfo>,
     local_flags: Vec<LocalFlag>,
     local_count: u16,
     temp_infos: Vec<TempInfo>,
@@ -120,6 +122,8 @@ impl FnState {
             lines: Vec::new(),
             decl_infos: Vec::new(),
             cmp_jumps: Vec::new(),
+            call_args: Vec::new(),
+            const_chains: Vec::new(),
             local_flags: Vec::new(),
             local_count: 0,
             temp_infos: Vec::new(),
@@ -194,19 +198,16 @@ fn compile_with_globals(
                     c.emit(OpCode::Return, last.line, last.col);
                 } else {
                     c.compile_stmt(last)?;
-                    c.emit(OpCode::Nil, 0, 0);
-                    c.emit(OpCode::Return, 0, 0);
+                    c.emit(OpCode::ReturnNil, 0, 0);
                 }
             }
             None => {
-                c.emit(OpCode::Nil, 0, 0);
-                c.emit(OpCode::Return, 0, 0);
+                c.emit(OpCode::ReturnNil, 0, 0);
             }
         }
     } else {
         c.compile_items(&program.items)?;
-        c.emit(OpCode::Nil, 0, 0);
-        c.emit(OpCode::Return, 0, 0);
+        c.emit(OpCode::ReturnNil, 0, 0);
     }
     let source_name = c.source_name.clone();
     let f = c.functions.pop().expect("main fn");
@@ -234,6 +235,8 @@ fn finish_state(
             lines: f.lines,
             decl_infos: f.decl_infos,
             cmp_jumps: f.cmp_jumps,
+            call_args: f.call_args,
+            const_chains: f.const_chains,
         },
         local_count: f.local_count,
         local_flags: f.local_flags,
@@ -349,12 +352,7 @@ fn collect_nested_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
             }
         }
         StmtKind::Function(decl) => {
-            for p in &decl.params {
-                if let Some(d) = &p.default {
-                    collect_all_refs_expr(d, out);
-                }
-            }
-            collect_all_refs_stmts(&decl.body, out);
+            free_refs_function(&decl.params, false, &decl.body, &mut Vec::new(), out);
         }
         StmtKind::Expr(e) => collect_nested_refs_expr(e, out),
         StmtKind::Assign { target, value, .. } => {
@@ -451,24 +449,16 @@ fn collect_nested_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
 fn collect_nested_refs_expr(e: &Expr, out: &mut HashSet<String>) {
     match &e.kind {
         ExprKind::Function { params, body, .. } => {
-            for p in params {
-                if let Some(d) = &p.default {
-                    collect_all_refs_expr(d, out);
-                }
-            }
-            collect_all_refs_stmts(body, out);
+            free_refs_function(params, false, body, &mut Vec::new(), out);
         }
         ExprKind::Class(members) => {
             for m in members {
                 match m {
-                    ClassMember::Field { init, .. } => collect_all_refs_expr(init, out),
+                    ClassMember::Field { init, .. } => {
+                        free_refs_expr(init, &mut Vec::new(), out);
+                    }
                     ClassMember::Method { params, body, .. } => {
-                        for p in params {
-                            if let Some(d) = &p.default {
-                                collect_all_refs_expr(d, out);
-                            }
-                        }
-                        collect_all_refs_stmts(body, out);
+                        free_refs_function(params, true, body, &mut Vec::new(), out);
                     }
                 }
             }
@@ -524,115 +514,90 @@ fn collect_nested_refs_expr(e: &Expr, out: &mut HashSet<String>) {
     }
 }
 
-/// Collects all identifiers in an expression/stmt (including nested functions).
-fn collect_all_refs_expr(e: &Expr, out: &mut HashSet<String>) {
-    match &e.kind {
-        ExprKind::Ident(name) => {
-            if name != "_" {
-                out.insert(name.clone());
-            }
-        }
-        ExprKind::Unary(_, a) => collect_all_refs_expr(a, out),
-        ExprKind::Binary(_, a, b) => {
-            collect_all_refs_expr(a, out);
-            collect_all_refs_expr(b, out);
-        }
-        ExprKind::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => {
-            collect_all_refs_expr(cond, out);
-            collect_all_refs_expr(then_expr, out);
-            collect_all_refs_expr(else_expr, out);
-        }
-        ExprKind::Function { params, body, .. } => {
-            for p in params {
-                if let Some(d) = &p.default {
-                    collect_all_refs_expr(d, out);
-                }
-            }
-            collect_all_refs_stmts(body, out);
-        }
-        ExprKind::Class(members) => {
-            for m in members {
-                match m {
-                    ClassMember::Field { init, .. } => collect_all_refs_expr(init, out),
-                    ClassMember::Method { params, body, .. } => {
-                        for p in params {
-                            if let Some(d) = &p.default {
-                                collect_all_refs_expr(d, out);
-                            }
-                        }
-                        collect_all_refs_stmts(body, out);
-                    }
-                }
-            }
-        }
-        ExprKind::Table(entries) => {
-            for entry in entries {
-                match entry {
-                    TableEntry::Positional(x) => collect_all_refs_expr(x, out),
-                    TableEntry::Named { value, .. } => collect_all_refs_expr(value, out),
-                    TableEntry::Dynamic { key, value } => {
-                        collect_all_refs_expr(key, out);
-                        collect_all_refs_expr(value, out);
-                    }
-                }
-            }
-        }
-        ExprKind::Call { callee, args } => {
-            collect_all_refs_expr(callee, out);
-            for a in args {
-                collect_all_refs_expr(a, out);
-            }
-        }
-        ExprKind::GetMember { object, .. } => collect_all_refs_expr(object, out),
-        ExprKind::GetIndex { object, key } => {
-            collect_all_refs_expr(object, out);
-            collect_all_refs_expr(key, out);
-        }
-        ExprKind::Import(p) => collect_all_refs_expr(p, out),
-        ExprKind::TempOp { target, args, .. } => {
-            collect_all_refs_expr(target, out);
-            for a in args {
-                collect_all_refs_expr(a, out);
-            }
-        }
-        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Nil => {}
+/// Scope stack used by the capture pre-analysis walk inside nested
+/// functions. It mirrors the compiler's block scoping: a name declared in a
+/// nested function/closure (parameter, local, loop/catch variable, ...) is
+/// that function's own local and must not mark an enclosing variable of the
+/// same name as captured.
+type RefScopes = Vec<HashSet<String>>;
+
+fn is_shadowed(scopes: &[HashSet<String>], name: &str) -> bool {
+    scopes.iter().any(|s| s.contains(name))
+}
+
+fn declare_in_scope(scopes: &mut RefScopes, name: &str) {
+    if let Some(top) = scopes.last_mut() {
+        top.insert(name.to_string());
     }
 }
 
-fn collect_all_refs_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
+/// Walks a block in its own scope.
+fn free_refs_block(block: &Block, scopes: &mut RefScopes, out: &mut HashSet<String>) {
+    scopes.push(HashSet::new());
+    free_refs_stmts(block, scopes, out);
+    scopes.pop();
+}
+
+/// Collects the identifiers referenced inside a nested function/closure
+/// `(params, body)` that are not declared by that function itself, adding
+/// them to `out` (which belongs to the enclosing capture scan).
+fn free_refs_function(
+    params: &[Param],
+    is_method: bool,
+    body: &Block,
+    scopes: &mut RefScopes,
+    out: &mut HashSet<String>,
+) {
+    scopes.push(HashSet::new());
+    {
+        let top = scopes.last_mut().expect("scope just pushed");
+        if is_method {
+            top.insert("self".to_string());
+        }
+        for p in params {
+            top.insert(p.name.clone());
+        }
+    }
+    // Parameter defaults are evaluated in the callee's own frame/scope.
+    for p in params {
+        if let Some(d) = &p.default {
+            free_refs_expr(d, scopes, out);
+        }
+    }
+    free_refs_stmts(body, scopes, out);
+    scopes.pop();
+}
+
+/// Collects all free identifiers in a statement list (including nested functions).
+fn free_refs_stmts(stmts: &[Stmt], scopes: &mut RefScopes, out: &mut HashSet<String>) {
     for s in stmts {
-        collect_all_refs_stmt(s, out);
+        free_refs_stmt(s, scopes, out);
     }
 }
 
-fn collect_all_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
+fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut HashSet<String>) {
     match &s.kind {
-        StmtKind::VarDecl { init, .. } => {
+        StmtKind::VarDecl { name, init, .. } => {
             if let Some(e) = init {
-                collect_all_refs_expr(e, out);
+                free_refs_expr(e, scopes, out);
             }
+            declare_in_scope(scopes, name);
         }
         StmtKind::Function(decl) => {
-            for p in &decl.params {
-                if let Some(d) = &p.default {
-                    collect_all_refs_expr(d, out);
-                }
-            }
-            collect_all_refs_stmts(&decl.body, out);
+            // The body sees the enclosing scopes first; the function's own
+            // name is declared in the current scope afterwards.
+            free_refs_function(&decl.params, false, &decl.body, scopes, out);
+            declare_in_scope(scopes, &decl.name);
         }
-        StmtKind::Expr(e) => collect_all_refs_expr(e, out),
+        StmtKind::Expr(e) => free_refs_expr(e, scopes, out),
         StmtKind::Assign { target, value, .. } => {
-            collect_all_refs_expr(target, out);
-            collect_all_refs_expr(value, out);
+            free_refs_expr(target, scopes, out);
+            free_refs_expr(value, scopes, out);
         }
-        StmtKind::Update { target, .. } => collect_all_refs_expr(target, out),
+        StmtKind::Update { target, .. } => free_refs_expr(target, scopes, out),
         StmtKind::Return(opt) => {
             if let Some(e) = opt {
-                collect_all_refs_expr(e, out);
+                free_refs_expr(e, scopes, out);
             }
         }
         StmtKind::If {
@@ -641,41 +606,45 @@ fn collect_all_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
             elifs,
             else_block,
         } => {
-            collect_all_refs_expr(cond, out);
-            collect_all_refs_stmts(then_block, out);
+            free_refs_expr(cond, scopes, out);
+            free_refs_block(then_block, scopes, out);
             for (c, b) in elifs {
-                collect_all_refs_expr(c, out);
-                collect_all_refs_stmts(b, out);
+                free_refs_expr(c, scopes, out);
+                free_refs_block(b, scopes, out);
             }
             if let Some(b) = else_block {
-                collect_all_refs_stmts(b, out);
+                free_refs_block(b, scopes, out);
             }
         }
         StmtKind::While { cond, body } => {
-            collect_all_refs_expr(cond, out);
-            collect_all_refs_stmts(body, out);
+            free_refs_expr(cond, scopes, out);
+            free_refs_block(body, scopes, out);
         }
         StmtKind::Loop { delay, body } => {
             if let Some(d) = delay {
-                collect_all_refs_expr(d, out);
+                free_refs_expr(d, scopes, out);
             }
-            collect_all_refs_stmts(body, out);
+            free_refs_block(body, scopes, out);
         }
         StmtKind::Repeat { body, until } => {
-            collect_all_refs_stmts(body, out);
-            collect_all_refs_expr(until, out);
+            free_refs_block(body, scopes, out);
+            free_refs_expr(until, scopes, out);
         }
         StmtKind::ForC {
+            var,
             init,
             cond,
             step,
             body,
             ..
         } => {
-            collect_all_refs_expr(init, out);
-            collect_all_refs_expr(cond, out);
-            collect_all_refs_stmt(step, out);
-            collect_all_refs_stmts(body, out);
+            scopes.push(HashSet::new());
+            free_refs_expr(init, scopes, out);
+            declare_in_scope(scopes, var);
+            free_refs_expr(cond, scopes, out);
+            free_refs_stmt(step, scopes, out);
+            free_refs_block(body, scopes, out);
+            scopes.pop();
         }
         StmtKind::ForIn {
             key,
@@ -683,44 +652,118 @@ fn collect_all_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
             iterable,
             body,
         } => {
-            out.insert(key.clone());
-            out.insert(value.clone());
-            collect_all_refs_expr(iterable, out);
-            collect_all_refs_stmts(body, out);
+            scopes.push(HashSet::new());
+            free_refs_expr(iterable, scopes, out);
+            declare_in_scope(scopes, key);
+            declare_in_scope(scopes, value);
+            free_refs_block(body, scopes, out);
+            scopes.pop();
         }
         StmtKind::Switch {
             subject,
             cases,
             default,
         } => {
+            scopes.push(HashSet::new());
             if let Some(s) = subject {
-                collect_all_refs_expr(s, out);
+                free_refs_expr(s, scopes, out);
             }
             for c in cases {
                 for t in &c.tests {
                     match t {
                         CaseTest::Expr(e) | CaseTest::Eq(e) | CaseTest::Rel(_, e) => {
-                            collect_all_refs_expr(e, out)
+                            free_refs_expr(e, scopes, out)
                         }
                     }
                 }
-                collect_all_refs_stmts(&c.body, out);
+                free_refs_block(&c.body, scopes, out);
             }
             if let Some(b) = default {
-                collect_all_refs_stmts(b, out);
+                free_refs_block(b, scopes, out);
             }
+            scopes.pop();
         }
         StmtKind::Try {
             body,
             catch_name,
             catch_body,
         } => {
-            out.insert(catch_name.clone());
-            collect_all_refs_stmts(body, out);
-            collect_all_refs_stmts(catch_body, out);
+            free_refs_block(body, scopes, out);
+            scopes.push(HashSet::new());
+            declare_in_scope(scopes, catch_name);
+            free_refs_stmts(catch_body, scopes, out);
+            scopes.pop();
         }
-        StmtKind::Block(b) => collect_all_refs_stmts(b, out),
+        StmtKind::Block(b) => free_refs_block(b, scopes, out),
         StmtKind::Break | StmtKind::Continue | StmtKind::Empty => {}
+    }
+}
+
+fn free_refs_expr(e: &Expr, scopes: &mut RefScopes, out: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::Ident(name) => {
+            if name != "_" && !is_shadowed(scopes, name) {
+                out.insert(name.clone());
+            }
+        }
+        ExprKind::Unary(_, a) => free_refs_expr(a, scopes, out),
+        ExprKind::Binary(_, a, b) => {
+            free_refs_expr(a, scopes, out);
+            free_refs_expr(b, scopes, out);
+        }
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            free_refs_expr(cond, scopes, out);
+            free_refs_expr(then_expr, scopes, out);
+            free_refs_expr(else_expr, scopes, out);
+        }
+        ExprKind::Function { params, body, .. } => {
+            free_refs_function(params, false, body, scopes, out);
+        }
+        ExprKind::Class(members) => {
+            for m in members {
+                match m {
+                    ClassMember::Field { init, .. } => free_refs_expr(init, scopes, out),
+                    ClassMember::Method { params, body, .. } => {
+                        free_refs_function(params, true, body, scopes, out);
+                    }
+                }
+            }
+        }
+        ExprKind::Table(entries) => {
+            for entry in entries {
+                match entry {
+                    TableEntry::Positional(x) => free_refs_expr(x, scopes, out),
+                    TableEntry::Named { value, .. } => free_refs_expr(value, scopes, out),
+                    TableEntry::Dynamic { key, value } => {
+                        free_refs_expr(key, scopes, out);
+                        free_refs_expr(value, scopes, out);
+                    }
+                }
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            free_refs_expr(callee, scopes, out);
+            for a in args {
+                free_refs_expr(a, scopes, out);
+            }
+        }
+        ExprKind::GetMember { object, .. } => free_refs_expr(object, scopes, out),
+        ExprKind::GetIndex { object, key } => {
+            free_refs_expr(object, scopes, out);
+            free_refs_expr(key, scopes, out);
+        }
+        ExprKind::Import(p) => free_refs_expr(p, scopes, out),
+        ExprKind::TempOp { target, args, .. } => {
+            free_refs_expr(target, scopes, out);
+            for a in args {
+                free_refs_expr(a, scopes, out);
+            }
+        }
+        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Nil => {}
     }
 }
 
@@ -800,7 +843,7 @@ impl Compiler {
             | OpCode::GeJumpIfFalse(t)
             | OpCode::EqJumpIfFalse(t)
             | OpCode::NeJumpIfFalse(t) => *t = target as u32,
-            OpCode::CmpJump(idx) => {
+            OpCode::CmpJump(idx) | OpCode::CmpJumpRet(idx) => {
                 let idx = *idx as usize;
                 let target = target as u32;
                 if let Some(info) = f.cmp_jumps.get_mut(idx) {
@@ -828,7 +871,10 @@ impl Compiler {
             | OpCode::GeJumpIfFalse(t)
             | OpCode::EqJumpIfFalse(t)
             | OpCode::NeJumpIfFalse(t) => (*t != u32::MAX).then_some(*t),
-            OpCode::CmpJump(idx) => {
+            OpCode::IncLocalJump { target, .. } | OpCode::DecLocalJump { target, .. } => {
+                (*target != u32::MAX).then_some(*target)
+            }
+            OpCode::CmpJump(idx) | OpCode::CmpJumpRet(idx) => {
                 let f = self.cur();
                 f.cmp_jumps
                     .get(*idx as usize)
@@ -880,13 +926,35 @@ impl Compiler {
     /// branch instruction's ip (for `patch_jump`).
     fn emit_cond_jump(&mut self, cond: &Expr) -> Result<usize, LullError> {
         if let Some((op, lhs, rhs)) = self.cmp_cond_parts(cond) {
+            let len = self.cur().code.len();
+            // A typed-parameter check immediately before the first comparison
+            // (e.g. `if n <= 1` at the top of a body) is folded in place.
+            let check = match len.checked_sub(1).and_then(|i| self.cur().code.get(i)) {
+                Some(&OpCode::CheckLocalType { slot, tag }) => Some((slot, tag)),
+                _ => None,
+            };
             let idx = self.cur().cmp_jumps.len() as u32;
             self.cur_mut().cmp_jumps.push(CmpJumpInfo {
                 op,
                 lhs,
                 rhs,
                 target: u32::MAX,
+                check,
+                ret: None,
             });
+            if check.is_some() {
+                let f = self.cur_mut();
+                f.code[len - 1] = OpCode::CmpJump(idx);
+                // The folded type check may have been emitted before the
+                // condition's own source position was set; attribute the
+                // combined instruction to the condition in that case.
+                if let Some(line) = f.lines.get_mut(len - 1) {
+                    if *line == (0, 0) {
+                        *line = (cond.line, cond.col);
+                    }
+                }
+                return Ok(len - 1);
+            }
             self.set_pos(cond.line, cond.col);
             return Ok(self.emit_here(OpCode::CmpJump(idx)));
         }
@@ -932,6 +1000,57 @@ impl Compiler {
         } else {
             Some(lv.slot)
         }
+    }
+
+    /// Peephole for `global(local)` / `global(local <op> const)` / `global(const)`:
+    /// collapses the callee + single argument into `CallGlobalArg`.
+    fn try_fuse_global_call(&mut self, start_ip: usize) -> bool {
+        let f = self.cur();
+        let end = f.code.len();
+        if end <= start_ip + 1 {
+            return false;
+        }
+        let OpCode::GetGlobal(name) = f.code[start_ip] else {
+            return false;
+        };
+        let args = &f.code[start_ip + 1..end];
+        let kind = match args {
+            [OpCode::GetLocal(slot)] => Some(CallArgKind::Local(*slot)),
+            [OpCode::GetLocal(slot), opc] => {
+                let (op, cidx) = match opc {
+                    OpCode::AddConst(c) => (BinOp::Add, *c),
+                    OpCode::SubConst(c) => (BinOp::Sub, *c),
+                    OpCode::MulConst(c) => (BinOp::Mul, *c),
+                    OpCode::DivConst(c) => (BinOp::Div, *c),
+                    OpCode::ModConst(c) => (BinOp::Mod, *c),
+                    _ => return false,
+                };
+                if matches!(f.constants.get(cidx as usize), Some(Constant::Number(_))) {
+                    Some(CallArgKind::LocalConst {
+                        slot: *slot,
+                        op,
+                        cidx,
+                    })
+                } else {
+                    None
+                }
+            }
+            [OpCode::Const(cidx)] => match f.constants.get(*cidx as usize) {
+                Some(Constant::Number(_)) => Some(CallArgKind::Const(*cidx)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            return false;
+        };
+        let f = self.cur_mut();
+        let idx = f.call_args.len() as u32;
+        f.call_args.push(CallArgInfo { name, kind });
+        f.code.truncate(start_ip + 1);
+        f.lines.truncate(start_ip + 1);
+        f.code[start_ip] = OpCode::CallGlobalArg(idx);
+        true
     }
 
     /// Opcode for `BinOp` with a Number constant on the right.
@@ -1240,15 +1359,50 @@ impl Compiler {
                 self.cur_mut().has_explicit_return = true;
                 match opt {
                     Some(e) => {
-                        self.compile_expr(e)?;
                         if let Some(tag) = self.cur().return_type {
-                            self.emit(OpCode::CheckType(tag), stmt.line, stmt.col);
+                            if let ExprKind::Ident(name) = &e.kind {
+                                if name != "_" {
+                                    if let Some(slot) = self.plain_local(name) {
+                                        self.emit(
+                                            OpCode::LocalReturnTyped { slot, tag },
+                                            stmt.line,
+                                            stmt.col,
+                                        );
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                            self.compile_expr(e)?;
+                            let len = self.cur().code.len();
+                            let bin = if len > 0
+                                && !self.has_jump_to(len)
+                                && !self.has_jump_to(len - 1)
+                            {
+                                match self.cur().code[len - 1] {
+                                    OpCode::Add => Some(BinOp::Add),
+                                    OpCode::Sub => Some(BinOp::Sub),
+                                    OpCode::Mul => Some(BinOp::Mul),
+                                    OpCode::Div => Some(BinOp::Div),
+                                    OpCode::Mod => Some(BinOp::Mod),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(op) = bin {
+                                let f = self.cur_mut();
+                                f.code[len - 1] = OpCode::BinReturnTyped { op, tag };
+                                f.lines[len - 1] = (stmt.line, stmt.col);
+                            } else {
+                                self.emit(OpCode::ReturnTyped(tag), stmt.line, stmt.col);
+                            }
+                        } else {
+                            self.compile_expr(e)?;
+                            self.emit(OpCode::Return, stmt.line, stmt.col);
                         }
-                        self.emit(OpCode::Return, stmt.line, stmt.col);
                     }
                     None => {
-                        self.emit(OpCode::Nil, stmt.line, stmt.col);
-                        self.emit(OpCode::Return, stmt.line, stmt.col);
+                        self.emit(OpCode::ReturnNil, stmt.line, stmt.col);
                     }
                 }
                 Ok(())
@@ -1473,9 +1627,7 @@ impl Compiler {
                     let f = self.cur();
                     (f.cur_line, f.cur_col)
                 };
-                self.emit(OpCode::GetLocal(slot), line, col);
-                self.emit(OpCode::CheckType(tag), line, col);
-                self.emit(OpCode::Pop, line, col);
+                self.emit(OpCode::CheckLocalType { slot, tag }, line, col);
             }
         }
         // Body.
@@ -1486,8 +1638,7 @@ impl Compiler {
             (f.cur_line, f.cur_col)
         };
         let _ = (return_type, line, col);
-        self.emit(OpCode::Nil, 0, 0);
-        self.emit(OpCode::Return, 0, 0);
+        self.emit(OpCode::ReturnNil, 0, 0);
         Ok(())
     }
 
@@ -1639,10 +1790,21 @@ impl Compiler {
                 if lv.is_val {
                     self.emit(OpCode::ThrowVal, line, col);
                 }
-                if let Some(t) = lv.type_tag {
-                    self.emit(OpCode::CheckType(t), line, col);
+                match (lv.is_val, lv.type_tag) {
+                    (false, Some(tag)) => {
+                        self.emit(
+                            OpCode::SetLocalChecked { slot: lv.slot, tag },
+                            line,
+                            col,
+                        );
+                    }
+                    (_, tag) => {
+                        if let Some(t) = tag {
+                            self.emit(OpCode::CheckType(t), line, col);
+                        }
+                        self.emit(OpCode::SetLocal(lv.slot), line, col);
+                    }
                 }
-                self.emit(OpCode::SetLocal(lv.slot), line, col);
             }
             return Ok(());
         }
@@ -1743,6 +1905,28 @@ impl Compiler {
                 }
             }
             ExprKind::GetMember { object, name } => {
+                if op == AssignOp::Assign {
+                    // `local.member = value`: read the local after the value so
+                    // only non-captured locals (unreachable from the RHS) fuse.
+                    let slot = match &object.kind {
+                        ExprKind::Ident(oname)
+                            if oname != "_" && !self.cur().captured.contains(oname) =>
+                        {
+                            self.plain_local(oname)
+                        }
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
+                        let name_const = self.string_const(name);
+                        self.compile_expr(value)?;
+                        self.emit(
+                            OpCode::SetMemberLocal { slot, name: name_const },
+                            line,
+                            col,
+                        );
+                        return Ok(());
+                    }
+                }
                 self.compile_expr(object)?;
                 let name_const = self.string_const(name);
                 if op == AssignOp::Assign {
@@ -1834,6 +2018,25 @@ impl Compiler {
         col: u32,
     ) -> Result<(), LullError> {
         if op == AssignOp::Assign {
+            let fused = match (&object.kind, &key.kind) {
+                (ExprKind::Ident(oname), ExprKind::Ident(kname))
+                    if oname != "_"
+                        && kname != "_"
+                        && !self.cur().captured.contains(oname)
+                        && !self.cur().captured.contains(kname) =>
+                {
+                    match (self.plain_local(oname), self.plain_local(kname)) {
+                        (Some(a), Some(b)) => Some((a, b)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some((obj, key_slot)) = fused {
+                self.compile_expr(value)?;
+                self.emit(OpCode::SetIndexLocals { obj, key: key_slot }, line, col);
+                return Ok(());
+            }
             self.compile_expr(object)?;
             self.compile_expr(key)?;
             self.compile_expr(value)?;
@@ -1976,9 +2179,13 @@ impl Compiler {
                         argc: args.len() as u16,
                     });
                 } else {
+                    let start_ip = self.cur().code.len();
                     self.compile_expr(callee)?;
                     for a in args {
                         self.compile_expr(a)?;
+                    }
+                    if args.len() == 1 && self.try_fuse_global_call(start_ip) {
+                        return Ok(());
                     }
                     self.emit_here(OpCode::Call(args.len() as u16));
                 }
@@ -1999,6 +2206,22 @@ impl Compiler {
                 self.emit_here(OpCode::GetMember(c));
             }
             ExprKind::GetIndex { object, key } => {
+                if let (ExprKind::Ident(oname), ExprKind::Ident(kname)) =
+                    (&object.kind, &key.kind)
+                {
+                    if oname != "_" && kname != "_" {
+                        if let (Some(oslot), Some(kslot)) =
+                            (self.plain_local(oname), self.plain_local(kname))
+                        {
+                            self.set_pos(key.line, key.col);
+                            self.emit_here(OpCode::GetIndexLocals {
+                                obj: oslot,
+                                key: kslot,
+                            });
+                            return Ok(());
+                        }
+                    }
+                }
                 self.compile_expr(object)?;
                 if let ExprKind::Ident(kname) = &key.kind {
                     if kname != "_" {
@@ -2109,11 +2332,52 @@ impl Compiler {
         Ok(())
     }
 
+    /// Decomposes `a <op> number` chains rooted at a plain local into up to
+    /// three `(op, number)` steps, returning the local's slot.
+    fn collect_const_chain(
+        &self,
+        op: BinOp,
+        a: &Expr,
+        b: &Expr,
+        out: &mut Vec<(BinOp, f64)>,
+    ) -> Option<u16> {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {}
+            _ => return None,
+        }
+        let ExprKind::Number(n) = &b.kind else {
+            return None;
+        };
+        if out.len() >= 3 {
+            return None;
+        }
+        let slot = self.collect_const_chain_expr(a, out)?;
+        // The recursive call may have filled all three slots; re-check before
+        // pushing the outer step so the chain never exceeds the metadata size.
+        if out.len() >= 3 {
+            return None;
+        }
+        out.push((op, *n));
+        Some(slot)
+    }
+
+    fn collect_const_chain_expr(&self, e: &Expr, out: &mut Vec<(BinOp, f64)>) -> Option<u16> {
+        match &e.kind {
+            ExprKind::Ident(name) if name != "_" => self.plain_local(name),
+            ExprKind::Binary(op, a, b) => self.collect_const_chain(*op, a, b, out),
+            _ => None,
+        }
+    }
+
     fn compile_binary(&mut self, op: BinOp, a: &Expr, b: &Expr) -> Result<(), LullError> {
         match op {
             BinOp::And => {
                 self.compile_expr(a)?;
                 let j = self.emit_here(OpCode::JumpIfFalseKeep(u32::MAX));
+                // Truthy fallthrough: drop `a` before evaluating `b` so the
+                // expression leaves exactly one value (the short-circuit path
+                // keeps `a` and jumps past this pop).
+                self.emit_here(OpCode::Pop);
                 self.compile_expr(b)?;
                 let end = self.cur().code.len();
                 self.patch_jump(j, end);
@@ -2122,12 +2386,37 @@ impl Compiler {
             BinOp::Or => {
                 self.compile_expr(a)?;
                 let j = self.emit_here(OpCode::JumpIfTrueKeep(u32::MAX));
+                // Falsy fallthrough: drop `a` before evaluating `b`.
+                self.emit_here(OpCode::Pop);
                 self.compile_expr(b)?;
                 let end = self.cur().code.len();
                 self.patch_jump(j, end);
                 Ok(())
             }
             _ => {
+                // `local <op> const <op> const ...` → one fused opcode.
+                let mut steps: Vec<(BinOp, f64)> = Vec::new();
+                if let Some(slot) = self.collect_const_chain(op, a, b, &mut steps) {
+                    let mut arr = [ConstChainStep {
+                        op: BinOp::Add,
+                        value: 0.0,
+                    }; 3];
+                    for (i, s) in steps.iter().enumerate() {
+                        arr[i] = ConstChainStep {
+                            op: s.0,
+                            value: s.1,
+                        };
+                    }
+                    let idx = self.cur().const_chains.len() as u32;
+                    self.cur_mut().const_chains.push(ConstChainInfo {
+                        slot,
+                        count: steps.len() as u8,
+                        steps: arr,
+                    });
+                    self.set_pos(b.line, b.col);
+                    self.emit_here(OpCode::LocalConstChain(idx));
+                    return Ok(());
+                }
                 // `expr <op> <number literal>` → fused op with the constant in
                 // the instruction (no `CONST` dispatch).
                 if let ExprKind::Number(n) = &b.kind {
@@ -2312,6 +2601,22 @@ impl Compiler {
         let mut end_jumps = Vec::new();
         let jf = self.emit_cond_jump(cond)?;
         self.compile_block_scoped(then_block)?;
+        // `if cond { return local }`: fold the return into the comparison.
+        // The original return instruction stays behind as unreachable code so
+        // existing jump targets need no adjustment.
+        let fuse_ret = if let OpCode::CmpJump(idx) = self.cur().code[jf] {
+            match self.cur().code.get(jf + 1) {
+                Some(&OpCode::LocalReturnTyped { slot, tag }) => Some((idx, slot, tag)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((idx, slot, tag)) = fuse_ret {
+            let f = self.cur_mut();
+            f.code[jf] = OpCode::CmpJumpRet(idx);
+            f.cmp_jumps[idx as usize].ret = Some((slot, tag));
+        }
         end_jumps.push(self.emit_jump());
         let mut next = self.cur().code.len();
         self.patch_jump(jf, next);
@@ -2516,7 +2821,29 @@ impl Compiler {
         self.compile_block_scoped(body)?;
         let step_ip = self.cur().code.len();
         self.compile_stmt(step)?;
-        self.emit_here(OpCode::Jump(cond_ip as u32));
+        let step_end = self.cur().code.len();
+        // `i++` / `i--` step: fold the increment and the back-edge jump into one
+        // instruction (it still runs the loop back-edge cancellation check).
+        let fused_step = if step_end == step_ip + 1 && !self.has_jump_to(step_end) {
+            match self.cur().code[step_ip] {
+                OpCode::IncLocal(slot) => Some(OpCode::IncLocalJump {
+                    slot,
+                    target: cond_ip as u32,
+                }),
+                OpCode::DecLocal(slot) => Some(OpCode::DecLocalJump {
+                    slot,
+                    target: cond_ip as u32,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(opc) = fused_step {
+            self.cur_mut().code[step_ip] = opc;
+        } else {
+            self.emit_here(OpCode::Jump(cond_ip as u32));
+        }
         let pop_ip = self.cur().code.len();
         self.close_scope();
         let end = self.cur().code.len();

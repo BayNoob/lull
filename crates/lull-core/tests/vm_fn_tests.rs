@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use lull_core::error::ErrorKind;
-use lull_core::Value;
+use lull_core::View;
 
 fn assert_kind(err: &lull_core::LullError, kind: ErrorKind, src: &str) {
     assert_eq!(
@@ -432,7 +432,7 @@ fn function_value_typeof_is_function() {
     let (v, host) = run_ok(
         "function f() {}\nvar g = {}\nprint(typeof(f))\nprint(typeof(g))\nreturn true",
     );
-    assert!(matches!(v, Value::Bool(true)), "expected true: {:?}", v);
+    assert!(matches!(v.view(), View::Bool(true)), "expected true: {:?}", v);
     assert_eq!(host.printed(), vec!["Function", "Function"]);
 }
 
@@ -461,4 +461,140 @@ function f(n) { if n == 0 { return 0 } return 1 + f(n - 1) }
 return f(200)";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "200");
+}
+
+// ----------------------------------------------------------------------
+// Capture pre-analysis: shadowing regressions
+// ----------------------------------------------------------------------
+
+#[test]
+fn shadowed_names_in_nested_scopes_do_not_capture_outer_temp() {
+    // Each nested function declares its own `x` (parameter, local, for-loop
+    // variable, catch variable, inner closure local). None of those references
+    // may mark the outer `temp x` as captured; otherwise compilation fails.
+    let src = r#"
+temp(1, 0) var x = 1
+function by_param(x) { return x + 10 }
+function by_local() { var x = 2; return x + 10 }
+function by_for() {
+    var s = 0
+    for x = 0, x < 3, x++ { s = s + x }
+    return s
+}
+function by_catch() {
+    try { error("e") } catch x { return x.kind }
+    return ""
+}
+function by_closure() {
+    var f = { var x = 5; return x }
+    return f()
+}
+return toString(by_param(1)) + ":" + toString(by_local()) + ":" + toString(by_for()) + ":" + by_catch() + ":" + toString(by_closure())
+"#;
+    assert_eq!(eval_str(src), "11:12:3:RuntimeError:5");
+}
+
+#[test]
+fn genuinely_captured_temp_is_still_rejected_through_nesting() {
+    // A free reference from a deeply nested closure must still be detected.
+    let src = r#"
+temp(1, 0) var x = 1
+function outer() {
+    function mid() {
+        var f = { return x }
+        return f()
+    }
+    return mid()
+}
+return outer()
+"#;
+    let e = run_err(src);
+    assert_kind(&e, ErrorKind::RuntimeError, src);
+    assert!(e.message.contains("temp"), "message: {}", e.message);
+}
+
+#[test]
+fn inner_shadowed_names_do_not_mutate_captured_outer_value() {
+    let src = r#"
+function make() {
+    var x = 1
+    var inner = { var x = 50; return x }
+    var bump = { x = x + 1; return x }
+    function withParam(x) { x = x + 10; return x }
+    var a = inner()
+    var b = bump()
+    var c = withParam(5)
+    return toString(a) + ":" + toString(b) + ":" + toString(c) + ":" + toString(x)
+}
+return make()
+"#;
+    // inner()=50, bump()=2, withParam(5)=15, outer x stays 2.
+    assert_eq!(eval_str(src), "50:2:15:2");
+}
+
+// ----------------------------------------------------------------------
+// Global cache invalidation and typed/val writes
+// ----------------------------------------------------------------------
+
+#[test]
+fn cached_global_reads_see_writes_from_all_paths() {
+    let src = r#"
+global var g = 1
+function reader() { return g }
+function writer(v: Number) { g = v; return 0 }
+var a = reader()
+writer(2)
+var b = reader()
+g = 3
+var c = reader()
+var f = writer
+f(4)
+var d = reader()
+return toString(a) + ":" + toString(b) + ":" + toString(c) + ":" + toString(d)
+"#;
+    assert_eq!(eval_str(src), "1:2:3:4");
+}
+
+#[test]
+fn reassigning_global_closure_invalidates_cached_call() {
+    let src = r#"
+global var target = function(x) { return x + 1 }
+function callIt(x) { return target(x) }
+var a = callIt(2)
+target = function(x) { return x * 10 }
+var b = callIt(2)
+var direct = target(3)
+return toString(a) + ":" + toString(b) + ":" + toString(direct)
+"#;
+    assert_eq!(eval_str(src), "3:20:30");
+}
+
+#[test]
+fn typed_global_write_error_keeps_cache_consistent() {
+    let src = r#"
+global var n: Number = 1
+function readN() { return n }
+var a = readN()
+var k = ""
+try { n = "x" } catch e { k = e.kind }
+var b = readN()
+n = 5
+var c = readN()
+return toString(a) + ":" + k + ":" + toString(b) + ":" + toString(c)
+"#;
+    assert_eq!(eval_str(src), "1:TypeError:1:5");
+}
+
+#[test]
+fn val_global_write_error_keeps_cache_consistent() {
+    let src = r#"
+global val v = 10
+function readV() { return v }
+var a = readV()
+var k = ""
+try { v = 20 } catch e { k = e.kind }
+var b = readV()
+return toString(a) + ":" + toString(b) + ":" + k
+"#;
+    assert_eq!(eval_str(src), "10:10:MutabilityError");
 }

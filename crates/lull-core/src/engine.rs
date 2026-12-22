@@ -14,7 +14,7 @@ use crate::error::{ErrorKind, LullError};
 use crate::host::Host;
 use crate::lexer::lex;
 use crate::parser::parse;
-use crate::value::{GlobalEnv, NativeCtx, NativeFunction, Value};
+use crate::value::{GlobalEnv, NativeCtx, NativeFunction, Value, View};
 use crate::vm::Vm;
 
 /// Lexes + parses source text and returns the AST.
@@ -165,36 +165,36 @@ impl FromValue for Value {
 
 impl FromValue for f64 {
     fn from_value(value: &Value) -> Result<Self, LullError> {
-        match value {
-            Value::Number(n) => Ok(*n),
-            other => Err(crate::value::type_error("Number", other)),
+        match value.view() {
+            View::Number(n) => Ok(n),
+            _ => Err(crate::value::type_error("Number", value)),
         }
     }
 }
 
 impl FromValue for i64 {
     fn from_value(value: &Value) -> Result<Self, LullError> {
-        match value {
-            Value::Number(n) if n.is_finite() && n.fract() == 0.0 => Ok(*n as i64),
-            other => Err(crate::value::type_error("integer Number", other)),
+        match value.view() {
+            View::Number(n) if n.is_finite() && n.fract() == 0.0 => Ok(n as i64),
+            _ => Err(crate::value::type_error("integer Number", value)),
         }
     }
 }
 
 impl FromValue for bool {
     fn from_value(value: &Value) -> Result<Self, LullError> {
-        match value {
-            Value::Bool(b) => Ok(*b),
-            other => Err(crate::value::type_error("Boolean", other)),
+        match value.view() {
+            View::Bool(b) => Ok(b),
+            _ => Err(crate::value::type_error("Boolean", value)),
         }
     }
 }
 
 impl FromValue for String {
     fn from_value(value: &Value) -> Result<Self, LullError> {
-        match value {
-            Value::String(s) => Ok(s.to_string()),
-            other => Err(crate::value::type_error("String", other)),
+        match value.view() {
+            View::String(s) => Ok(s.as_str().to_string()),
+            _ => Err(crate::value::type_error("String", value)),
         }
     }
 }

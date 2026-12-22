@@ -106,6 +106,13 @@ pub enum OpCode {
     CheckType(TypeTag),
     /// Attempt to assign to a `val` local variable: always raises `MutabilityError`.
     ThrowVal,
+    /// Typed parameter prologue: checks local `slot` against `tag` without
+    /// pushing it onto the stack (`GET_LOCAL; CHECK_TYPE; POP`).
+    CheckLocalType { slot: u16, tag: TypeTag },
+    /// Fused `CHECK_TYPE; SET_LOCAL` for a typed plain (non-`val`) local.
+    SetLocalChecked { slot: u16, tag: TypeTag },
+    /// Fused `CHECK_TYPE; RETURN`.
+    ReturnTyped(TypeTag),
 
     // --- Superinstructions (still fit in 8 bytes; emitted by the compiler) ---
     /// `x++` on a plain local (`GET_LOCAL; CONST 1; ADD; SET_LOCAL`).
@@ -131,6 +138,9 @@ pub enum OpCode {
     MulConst(u32),
     DivConst(u32),
     ModConst(u32),
+    /// `local <op> const <op> const ...` arithmetic chain; operand indexes
+    /// `Chunk::const_chains`.
+    LocalConstChain(u32),
     LtConst(u32),
     LeConst(u32),
     GtConst(u32),
@@ -151,6 +161,26 @@ pub enum OpCode {
     NeLocal(u16, u16),
     /// Fused comparison + `JUMP_IF_FALSE`; operand indexes `Chunk::cmp_jumps`.
     CmpJump(u32),
+    /// `CmpJump` that also returns a typed local when the comparison is true.
+    CmpJumpRet(u32),
+    /// `local.member = value` (`GET_LOCAL slot; ...; SET_MEMBER name`).
+    SetMemberLocal { slot: u16, name: u32 },
+    /// `local[local]` read (`GET_LOCAL; GET_LOCAL; GET_INDEX`).
+    GetIndexLocals { obj: u16, key: u16 },
+    /// `local[local] = value` write (`GET_LOCAL; GET_LOCAL; ...; SET_INDEX`).
+    SetIndexLocals { obj: u16, key: u16 },
+    /// `local++; jump target` fused for-loop step (still ticks the back-edge).
+    IncLocalJump { slot: u16, target: u32 },
+    /// `local--; jump target` fused for-loop step.
+    DecLocalJump { slot: u16, target: u32 },
+    /// `local; return` with type check (`GET_LOCAL slot; RETURN_TYPED tag`).
+    LocalReturnTyped { slot: u16, tag: TypeTag },
+    /// Implicit `nil; return`.
+    ReturnNil,
+    /// Fused one-argument global call; operand indexes `Chunk::call_args`.
+    CallGlobalArg(u32),
+    /// Binary operator followed by a typed return (`op; RETURN_TYPED tag`).
+    BinReturnTyped { op: BinOp, tag: TypeTag },
 }
 
 impl OpCode {
@@ -219,6 +249,9 @@ impl OpCode {
             OpCode::Import => "IMPORT",
             OpCode::CheckType(_) => "CHECK_TYPE",
             OpCode::ThrowVal => "THROW_VAL",
+            OpCode::CheckLocalType { .. } => "CHECK_LOCAL_TYPE",
+            OpCode::SetLocalChecked { .. } => "SET_LOCAL_CHECKED",
+            OpCode::ReturnTyped(_) => "RETURN_TYPED",
             OpCode::IncLocal(_) => "INC_LOCAL",
             OpCode::DecLocal(_) => "DEC_LOCAL",
             OpCode::GetMemberLocal { .. } => "GET_MEMBER_LOCAL",
@@ -235,6 +268,7 @@ impl OpCode {
             OpCode::MulConst(_) => "MUL_CONST",
             OpCode::DivConst(_) => "DIV_CONST",
             OpCode::ModConst(_) => "MOD_CONST",
+            OpCode::LocalConstChain(_) => "LOCAL_CONST_CHAIN",
             OpCode::LtConst(_) => "LT_CONST",
             OpCode::LeConst(_) => "LE_CONST",
             OpCode::GtConst(_) => "GT_CONST",
@@ -253,6 +287,16 @@ impl OpCode {
             OpCode::EqLocal(_, _) => "EQ_LOCAL",
             OpCode::NeLocal(_, _) => "NE_LOCAL",
             OpCode::CmpJump(_) => "CMP_JUMP",
+            OpCode::CmpJumpRet(_) => "CMP_JUMP_RET",
+            OpCode::SetMemberLocal { .. } => "SET_MEMBER_LOCAL",
+            OpCode::GetIndexLocals { .. } => "GET_INDEX_LOCALS",
+            OpCode::SetIndexLocals { .. } => "SET_INDEX_LOCALS",
+            OpCode::IncLocalJump { .. } => "INC_LOCAL_JUMP",
+            OpCode::DecLocalJump { .. } => "DEC_LOCAL_JUMP",
+            OpCode::LocalReturnTyped { .. } => "LOCAL_RETURN_TYPED",
+            OpCode::ReturnNil => "RETURN_NIL",
+            OpCode::CallGlobalArg(_) => "CALL_GLOBAL_ARG",
+            OpCode::BinReturnTyped { .. } => "BIN_RETURN_TYPED",
         }
     }
 }
@@ -328,6 +372,44 @@ pub struct CmpJumpInfo {
     pub rhs: CmpOperand,
     /// Absolute opcode index to jump to when the comparison is false.
     pub target: u32,
+    /// Optional fused `CHECK_LOCAL_TYPE` for `(slot, tag)` executed first.
+    pub check: Option<(u16, TypeTag)>,
+    /// Optional fused "if true, return this local" (see `OpCode::CmpJumpRet`).
+    pub ret: Option<(u16, TypeTag)>,
+}
+
+/// Argument form of a fused `OpCode::CallGlobalArg(idx)` call.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CallArgKind {
+    /// Argument is a plain local (`GET_LOCAL slot`).
+    Local(u16),
+    /// Argument is `slot <op> number constant`.
+    LocalConst { slot: u16, op: BinOp, cidx: u32 },
+    /// Argument is a numeric literal.
+    Const(u32),
+}
+
+/// Metadata for `OpCode::CallGlobalArg(idx)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CallArgInfo {
+    /// Global name constant index (the callee).
+    pub name: u32,
+    pub kind: CallArgKind,
+}
+
+/// One step of a `LocalConstChain`: `value <op> number`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConstChainStep {
+    pub op: BinOp,
+    pub value: f64,
+}
+
+/// Metadata for `OpCode::LocalConstChain(idx)` (at most three steps).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConstChainInfo {
+    pub slot: u16,
+    pub count: u8,
+    pub steps: [ConstChainStep; 3],
 }
 
 /// Code, constants, and line/column table for a single function body.
@@ -341,6 +423,10 @@ pub struct Chunk {
     pub decl_infos: Vec<DeclInfo>,
     /// Comparison-branch metadata referenced by `OpCode::CmpJump(idx)`.
     pub cmp_jumps: Vec<CmpJumpInfo>,
+    /// Call metadata referenced by `OpCode::CallGlobalArg(idx)`.
+    pub call_args: Vec<CallArgInfo>,
+    /// Arithmetic-chain metadata referenced by `OpCode::LocalConstChain(idx)`.
+    pub const_chains: Vec<ConstChainInfo>,
 }
 
 impl Chunk {
