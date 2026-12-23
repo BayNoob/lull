@@ -189,4 +189,4 @@ cargo run --release -p lull-cli -- run examples/bench.lull
 
 ## Scope
 
-The v0.1 scope is complete (Phases 0–4). The v0.2+ roadmap (`SPEC.md` §15): JIT/native compilation, typed fast opcode dispatch, a dynamic plugin loader, string interpolation, class inheritance, LSP/VS Code extension, and `fs`/`json`/`http` stdlib.
+The v0.1 scope is complete (Phases 0–4). The v0.2+ roadmap (`SPEC.md` §15): JIT/native compilation, typed fast opcode dispatch, a dynamic plugin loader, class inheritance, LSP / fuller VS Code integration, and `fs`/`json`/`http` stdlib.
