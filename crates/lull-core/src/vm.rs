@@ -1385,6 +1385,10 @@ impl Vm {
                     self.stack.push(v);
                 }
             }
+            OpCode::ToString => {
+                let v = self.pop()?;
+                self.stack.push(Value::String(v.to_display_rc()));
+            }
             OpCode::Sub | OpCode::Mul | OpCode::Div | OpCode::Mod | OpCode::Pow => {
                 let len = self.stack.len();
                 if len < 2 {

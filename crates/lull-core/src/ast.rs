@@ -207,11 +207,20 @@ impl Expr {
     }
 }
 
+/// One piece of an interpolated string expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InterpPart {
+    Literal(String),
+    Expr(Expr),
+}
+
 /// Expression kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     Number(f64),
     String(String),
+    /// `"score: {score}"` — literal and expression parts concatenated as strings.
+    InterpString(Vec<InterpPart>),
     Bool(bool),
     Nil,
     Ident(String),

@@ -36,6 +36,8 @@ pub enum OpCode {
 
     // --- Arithmetic / logic ---
     Add,
+    /// Converts the top of the stack to a String (same text as `toString`/`print`).
+    ToString,
     Sub,
     Mul,
     Div,
@@ -205,6 +207,7 @@ impl OpCode {
             OpCode::SetGlobal(_) => "SET_GLOBAL",
             OpCode::DeclGlobal(_) => "DECL_GLOBAL",
             OpCode::Add => "ADD",
+            OpCode::ToString => "TO_STRING",
             OpCode::Sub => "SUB",
             OpCode::Mul => "MUL",
             OpCode::Div => "DIV",

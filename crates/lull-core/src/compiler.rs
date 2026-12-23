@@ -507,6 +507,13 @@ fn collect_nested_refs_expr(e: &Expr, out: &mut HashSet<String>) {
                 collect_nested_refs_expr(a, out);
             }
         }
+        ExprKind::InterpString(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(e) = part {
+                    collect_nested_refs_expr(e, out);
+                }
+            }
+        }
         ExprKind::Number(_)
         | ExprKind::String(_)
         | ExprKind::Bool(_)
@@ -763,6 +770,13 @@ fn free_refs_expr(e: &Expr, scopes: &mut RefScopes, out: &mut HashSet<String>) {
             free_refs_expr(target, scopes, out);
             for a in args {
                 free_refs_expr(a, scopes, out);
+            }
+        }
+        ExprKind::InterpString(parts) => {
+            for part in parts {
+                if let InterpPart::Expr(e) = part {
+                    free_refs_expr(e, scopes, out);
+                }
             }
         }
         ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Nil => {}
@@ -2123,6 +2137,29 @@ impl Compiler {
             ExprKind::String(s) => {
                 let c = self.string_const(s);
                 self.emit_here(OpCode::Const(c));
+            }
+            ExprKind::InterpString(parts) => {
+                let mut emitted = false;
+                for part in parts {
+                    match part {
+                        InterpPart::Literal(s) => {
+                            let c = self.string_const(s);
+                            self.emit_here(OpCode::Const(c));
+                        }
+                        InterpPart::Expr(e) => {
+                            self.compile_expr(e)?;
+                            self.emit_here(OpCode::ToString);
+                        }
+                    }
+                    if emitted {
+                        self.emit_here(OpCode::Add);
+                    }
+                    emitted = true;
+                }
+                if !emitted {
+                    let c = self.string_const("");
+                    self.emit_here(OpCode::Const(c));
+                }
             }
             ExprKind::Bool(true) => {
                 self.emit_here(OpCode::True);

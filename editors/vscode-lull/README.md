@@ -4,7 +4,7 @@ Syntax highlighting, autocomplete, hover docs, diagnostics, quick fixes, a Run c
 
 ## Contents
 
-- `syntaxes/lull.tmLanguage.json`: TextMate grammar (`source.lull`) for comments (`#` and `#[[ ... ]]`), strings, numbers, keywords, types, user-defined type annotations, built-in functions, `temp.*` helpers, `time.*`/`task.*`, function names, property access, and operators.
+- `syntaxes/lull.tmLanguage.json`: TextMate grammar (`source.lull`) for comments (`#` and `#[[ ... ]]`), strings and `{expr}` string interpolation (including nested strings/interpolations), escapes, numbers, keywords, types, user-defined type annotations, built-in functions, `temp.*` helpers, `time.*`/`task.*`, function names, property access, and operators.
 - `language-configuration.json`: `#` line comments, `#[[` / `]]` block comments, bracket matching, auto-closing, indentation, and folding rules.
 - `extension.js` + `core.js`: autocomplete, hover, diagnostics, code actions, and the Run command.
   - Keywords, types (`Number`, `String`, ...), classes declared in the document, constants (`true`, `false`, `nil`), built-in functions and their signatures.
@@ -44,7 +44,7 @@ The theme is optional; when the extension is active, colors follow your current 
 Copy the folder into the VS Code extensions directory and restart VS Code:
 
 ```powershell
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.3.0"
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.0"
 ```
 
 ### Option 3: VSIX package
@@ -52,7 +52,7 @@ Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extens
 ```powershell
 cd editors\vscode-lull
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension lull-0.3.0.vsix
+code --install-extension lull-0.4.0.vsix
 ```
 
 ### Test

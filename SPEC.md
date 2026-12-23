@@ -24,7 +24,12 @@
 - Multi-line comment: between `#[[` and `]]`. If `[[` immediately follows `#`, it is a block comment; otherwise it is a single-line comment.
 - Number + dot rule: `42.toString()` is tokenized as `Number(42)`, `Dot`, `Ident("toString")`.
 - Same-line call rule: `(` counts as a function call only when it is **on the same line** as the previous expression (`var a = b\n(c)` does not combine into a call).
-- String literals: UTF-8, double quotes `"..."`, escapes: `\n`, `\t`, `\r`, `\"`, `\\`.
+- String literals: UTF-8, double quotes `"..."`, escapes: `\n`, `\t`, `\r`, `\"`, `\\`, `\{`, `\}`.
+- String interpolation: `{expr}` inside a double-quoted string evaluates `expr` and inserts its text with the same conversion as `toString`/`print` (`42`, `"x"`, `true`, `nil`, `<Table>`, ...).
+  - `\{` and `\}` produce literal braces; an unescaped `}` in a string is a `SyntaxError`.
+  - Interpolated expressions are single-line and may contain nested strings, nested interpolations, table literals and nested braces.
+  - An empty or whitespace-only interpolation (`{}`, `{   }`) is a `SyntaxError` (`Empty interpolation '{}' in string`), as is an unterminated interpolation (`Unterminated interpolation: expected '}'`).
+  - Parts are evaluated left to right and concatenated into a `String`.
 
 ---
 
@@ -280,4 +285,4 @@ try {
 - Cranelift JIT / native binary compiler
 - Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.1 architecture is left ready for this
 - Dynamic Rust `cdylib` plugin loader (`import("lib.dll")`)
-- String interpolation (`"score: {score}"`), class inheritance (`class(Parent)`), LSP / VS Code extension, and `fs`/`json`/`http` stdlib.
+- Class inheritance (`class(Parent)`), LSP / VS Code extension, and `fs`/`json`/`http` stdlib.

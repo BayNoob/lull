@@ -1,7 +1,7 @@
 //! `lull` lexer: turns source text into a token stream (SPEC §2).
 
 use crate::error::{ErrorKind, LullError};
-use crate::token::{Token, TokenKind};
+use crate::token::{StringPart, Token, TokenKind};
 
 /// Splits source into tokens. The returned vector always ends with `TokenKind::Eof`.
 ///
@@ -309,7 +309,8 @@ impl<'a> Lexer<'a> {
 
     fn lex_string(&mut self, start_line: u32, start_col: u32) -> Result<TokenKind, LullError> {
         self.advance(); // opening "
-        let mut s = String::new();
+        let mut lit = String::new();
+        let mut parts: Vec<StringPart> = Vec::new();
         loop {
             match self.peek(0) {
                 None => {
@@ -320,7 +321,22 @@ impl<'a> Lexer<'a> {
                 }
                 Some('"') => {
                     self.advance();
-                    return Ok(TokenKind::String(s));
+                    if parts.is_empty() {
+                        return Ok(TokenKind::String(lit));
+                    }
+                    if !lit.is_empty() {
+                        parts.push(StringPart::Literal(lit));
+                    }
+                    return Ok(TokenKind::InterpString(parts));
+                }
+                Some('}') => {
+                    let line = self.line;
+                    let col = self.col;
+                    return Err(self.err(
+                        "Unescaped '}' in string (use '\\}')",
+                        line,
+                        col,
+                    ));
                 }
                 Some('\\') => {
                     let esc_line = self.line;
@@ -335,6 +351,8 @@ impl<'a> Lexer<'a> {
                         'r' => '\r',
                         '"' => '"',
                         '\\' => '\\',
+                        '{' => '{',
+                        '}' => '}',
                         other => {
                             return Err(self.err(
                                 format!("Invalid escape sequence: '\\{}'", other),
@@ -344,11 +362,151 @@ impl<'a> Lexer<'a> {
                         }
                     };
                     self.advance();
-                    s.push(decoded);
+                    lit.push(decoded);
+                }
+                Some('{') => {
+                    let brace_line = self.line;
+                    let brace_col = self.col;
+                    self.advance(); // '{'
+                    let expr_line = self.line;
+                    let expr_col = self.col;
+                    let expr_start = self.i;
+                    let mut depth = 0usize;
+                    loop {
+                        match self.peek(0) {
+                            None | Some('\n') => {
+                                return Err(self.err(
+                                    "Unterminated interpolation: expected '}'",
+                                    brace_line,
+                                    brace_col,
+                                ));
+                            }
+                            Some('"') => {
+                                if self.skip_nested_string().is_err() {
+                                    return Err(self.err(
+                                        "Unterminated interpolation: expected '}'",
+                                        brace_line,
+                                        brace_col,
+                                    ));
+                                }
+                            }
+                            Some('{') => {
+                                depth += 1;
+                                self.advance();
+                            }
+                            Some('}') => {
+                                if depth == 0 {
+                                    let expr_end = self.i;
+                                    let source: String =
+                                        self.chars[expr_start..expr_end].iter().collect();
+                                    self.advance(); // closing '}'
+                                    if source.trim().is_empty() {
+                                        return Err(self.err(
+                                            "Empty interpolation '{}' in string",
+                                            brace_line,
+                                            brace_col,
+                                        ));
+                                    }
+                                    if !lit.is_empty() {
+                                        parts.push(StringPart::Literal(std::mem::take(&mut lit)));
+                                    }
+                                    parts.push(StringPart::Expr {
+                                        source,
+                                        line: expr_line,
+                                        col: expr_col,
+                                    });
+                                    break;
+                                }
+                                depth -= 1;
+                                self.advance();
+                            }
+                            Some(_) => {
+                                self.advance();
+                            }
+                        }
+                    }
                 }
                 Some(c) => {
                     self.advance();
-                    s.push(c);
+                    lit.push(c);
+                }
+            }
+        }
+    }
+
+    /// Skips a nested string literal (including any `{...}` interpolations inside it)
+    /// while scanning the expression of an outer interpolation. The extracted
+    /// source is lexed normally afterwards, so escapes are only checked there.
+    fn skip_nested_string(&mut self) -> Result<(), LullError> {
+        let start_line = self.line;
+        let start_col = self.col;
+        self.advance(); // opening "
+        loop {
+            match self.peek(0) {
+                None | Some('\n') => {
+                    return Err(self.err(
+                        "Unterminated string in interpolation",
+                        start_line,
+                        start_col,
+                    ));
+                }
+                Some('"') => {
+                    self.advance();
+                    return Ok(());
+                }
+                Some('\\') => {
+                    self.advance();
+                    if matches!(self.peek(0), None | Some('\n')) {
+                        return Err(self.err(
+                            "Unterminated string in interpolation",
+                            start_line,
+                            start_col,
+                        ));
+                    }
+                    self.advance();
+                }
+                Some('{') => {
+                    let brace_line = self.line;
+                    let brace_col = self.col;
+                    self.advance();
+                    let mut depth = 0usize;
+                    loop {
+                        match self.peek(0) {
+                            None | Some('\n') => {
+                                return Err(self.err(
+                                    "Unterminated interpolation: expected '}'",
+                                    brace_line,
+                                    brace_col,
+                                ));
+                            }
+                            Some('"') => {
+                                if self.skip_nested_string().is_err() {
+                                    return Err(self.err(
+                                        "Unterminated interpolation: expected '}'",
+                                        brace_line,
+                                        brace_col,
+                                    ));
+                                }
+                            }
+                            Some('{') => {
+                                depth += 1;
+                                self.advance();
+                            }
+                            Some('}') => {
+                                self.advance();
+                                if depth == 0 {
+                                    break;
+                                }
+                                depth -= 1;
+                            }
+                            Some(_) => {
+                                self.advance();
+                            }
+                        }
+                    }
+                }
+                Some(_) => {
+                    self.advance();
                 }
             }
         }
@@ -774,5 +932,174 @@ mod tests {
             .unwrap();
         assert_eq!((var2.line, var2.col), (2, 1));
         assert!(var2.newline_before);
+    }
+
+    // ------------------------------------------------------------------
+    // String interpolation
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn interpolation_splits_literal_and_expression() {
+        assert_eq!(
+            kinds("\"score: {score}\""),
+            vec![
+                TokenKind::InterpString(vec![
+                    StringPart::Literal("score: ".into()),
+                    StringPart::Expr {
+                        source: "score".into(),
+                        line: 1,
+                        col: 10,
+                    },
+                ]),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn interpolation_handles_adjacent_and_multiple_parts() {
+        assert_eq!(
+            kinds("\"{a}{b}\""),
+            vec![
+                TokenKind::InterpString(vec![
+                    StringPart::Expr {
+                        source: "a".into(),
+                        line: 1,
+                        col: 3,
+                    },
+                    StringPart::Expr {
+                        source: "b".into(),
+                        line: 1,
+                        col: 6,
+                    },
+                ]),
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(
+            kinds("\"x={a} and y={b}!\""),
+            vec![
+                TokenKind::InterpString(vec![
+                    StringPart::Literal("x=".into()),
+                    StringPart::Expr {
+                        source: "a".into(),
+                        line: 1,
+                        col: 5,
+                    },
+                    StringPart::Literal(" and y=".into()),
+                    StringPart::Expr {
+                        source: "b".into(),
+                        line: 1,
+                        col: 15,
+                    },
+                    StringPart::Literal("!".into()),
+                ]),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn interpolation_escaped_braces_stay_literal() {
+        assert_eq!(
+            kinds(r#""\{x\}""#),
+            vec![TokenKind::String("{x}".into()), TokenKind::Eof]
+        );
+        assert_eq!(
+            kinds(r#""a \{b\} {c}""#),
+            vec![
+                TokenKind::InterpString(vec![
+                    StringPart::Literal("a {b} ".into()),
+                    StringPart::Expr {
+                        source: "c".into(),
+                        line: 1,
+                        col: 11,
+                    },
+                ]),
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn interpolation_combines_escapes_and_nested_braces_or_strings() {
+        assert_eq!(
+            kinds("\"a\\t{b}\\nc\""),
+            vec![
+                TokenKind::InterpString(vec![
+                    StringPart::Literal("a\t".into()),
+                    StringPart::Expr {
+                        source: "b".into(),
+                        line: 1,
+                        col: 6,
+                    },
+                    StringPart::Literal("\nc".into()),
+                ]),
+                TokenKind::Eof,
+            ]
+        );
+
+        // A `}` inside nested braces or a nested string must not end the interpolation.
+        let toks = kinds("\"v={ {\"a}b\"} }\"");
+        match &toks[0] {
+            TokenKind::InterpString(parts) => {
+                assert_eq!(parts.len(), 2);
+                match &parts[1] {
+                    StringPart::Expr { source, .. } => assert_eq!(source, " {\"a}b\"} "),
+                    other => panic!("expected expression part, found: {:?}", other),
+                }
+            }
+            other => panic!("expected InterpString, found: {:?}", other),
+        }
+
+        // Nested interpolation inside a nested string.
+        let toks = kinds("\"outer {\"inner {x}\"} end\"");
+        match &toks[0] {
+            TokenKind::InterpString(parts) => {
+                assert_eq!(parts.len(), 3);
+                match &parts[1] {
+                    StringPart::Expr { source, .. } => {
+                        assert_eq!(source, "\"inner {x}\"")
+                    }
+                    other => panic!("expected expression part, found: {:?}", other),
+                }
+            }
+            other => panic!("expected InterpString, found: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn interpolation_errors_with_position() {
+        let e = lex_err("\"a {} b\"");
+        assert_eq!(e.kind, ErrorKind::SyntaxError);
+        assert!(e.message.contains("Empty interpolation"), "message: {}", e.message);
+        assert_eq!((e.line, e.col), (Some(1), Some(4)));
+
+        let e = lex_err("\"a {   } b\"");
+        assert_eq!(e.kind, ErrorKind::SyntaxError);
+        assert!(e.message.contains("Empty interpolation"), "message: {}", e.message);
+
+        let e = lex_err("\"a {x + 1\"");
+        assert_eq!(e.kind, ErrorKind::SyntaxError);
+        assert!(
+            e.message.contains("Unterminated interpolation"),
+            "message: {}",
+            e.message
+        );
+        assert_eq!((e.line, e.col), (Some(1), Some(4)));
+
+        let e = lex_err("\"a } b\"");
+        assert_eq!(e.kind, ErrorKind::SyntaxError);
+        assert!(e.message.contains("Unescaped '}'"), "message: {}", e.message);
+        assert_eq!((e.line, e.col), (Some(1), Some(4)));
+
+        // Interpolations are single-line.
+        let e = lex_err("\"a {x +\n y} b\"");
+        assert_eq!(e.kind, ErrorKind::SyntaxError);
+        assert!(
+            e.message.contains("Unterminated interpolation"),
+            "message: {}",
+            e.message
+        );
     }
 }

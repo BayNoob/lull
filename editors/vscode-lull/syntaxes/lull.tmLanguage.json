@@ -42,8 +42,33 @@
           "patterns": [
             {
               "name": "constant.character.escape.lull",
-              "match": "\\\\[ntr\"\\\\]"
-            }
+              "match": "\\\\[ntr\"{}\\\\]"
+            },
+            { "include": "#interpolation" }
+          ]
+        }
+      ]
+    },
+    "interpolation": {
+      "patterns": [
+        {
+          "name": "meta.interpolation.lull",
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "#strings" },
+            { "include": "#interpolation" },
+            { "include": "#numbers" },
+            { "include": "#keywords" },
+            { "include": "#types" },
+            { "include": "#typed-annotations" },
+            { "include": "#constants" },
+            { "include": "#builtins" },
+            { "include": "#self" },
+            { "include": "#property-access" },
+            { "include": "#function-calls" },
+            { "include": "#operators" },
+            { "include": "#punctuation" }
           ]
         }
       ]

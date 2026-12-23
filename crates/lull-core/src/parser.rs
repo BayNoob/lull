@@ -5,7 +5,59 @@
 
 use crate::ast::*;
 use crate::error::{ErrorKind, LullError};
-use crate::token::{Token, TokenKind};
+use crate::token::{StringPart, Token, TokenKind};
+
+/// Parses the expression source embedded in a `{...}` string interpolation.
+/// The token positions are shifted to the interpolation's real location.
+fn parse_interpolation_expr(source: &str, line: u32, col: u32) -> Result<Expr, LullError> {
+    let mut toks = match crate::lexer::lex(source, "<interpolation>") {
+        Ok(t) => t,
+        Err(mut e) => {
+            if let Some(l) = e.line {
+                if l == 1 {
+                    if let Some(c) = e.col {
+                        e.col = Some(col + c - 1);
+                    }
+                }
+                e.line = Some(line + l - 1);
+            }
+            return Err(e);
+        }
+    };
+    fn shift_pos(p_line: &mut u32, p_col: &mut u32, line: u32, col: u32) {
+        if *p_line == 1 {
+            *p_col = col + *p_col - 1;
+            *p_line = line;
+        } else {
+            *p_line = line + *p_line - 1;
+        }
+    }
+    for t in toks.iter_mut() {
+        shift_pos(&mut t.line, &mut t.col, line, col);
+        if let TokenKind::InterpString(parts) = &mut t.kind {
+            for part in parts.iter_mut() {
+                if let StringPart::Expr {
+                    line: ref mut pl,
+                    col: ref mut pc,
+                    ..
+                } = part
+                {
+                    shift_pos(pl, pc, line, col);
+                }
+            }
+        }
+    }
+    let mut p = Parser {
+        toks: &toks,
+        pos: 0,
+        ctx: Vec::new(),
+    };
+    let expr = p.parse_expr()?;
+    if !p.is(&TokenKind::Eof) {
+        return p.err("unexpected token in string interpolation");
+    }
+    Ok(expr)
+}
 
 /// Turns the token stream into an AST. `tokens` must end with `TokenKind::Eof`
 /// (the lexer output guarantees this).
@@ -1233,6 +1285,25 @@ impl<'a> Parser<'a> {
             TokenKind::String(s) => {
                 self.advance();
                 Ok(Expr::new(ExprKind::String(s), tok.line, tok.col))
+            }
+            TokenKind::InterpString(parts) => {
+                let parts = parts.clone();
+                self.advance();
+                let mut out = Vec::with_capacity(parts.len());
+                for part in parts {
+                    match part {
+                        StringPart::Literal(s) => out.push(InterpPart::Literal(s)),
+                        StringPart::Expr {
+                            source,
+                            line,
+                            col,
+                        } => {
+                            let e = parse_interpolation_expr(&source, line, col)?;
+                            out.push(InterpPart::Expr(e));
+                        }
+                    }
+                }
+                Ok(Expr::new(ExprKind::InterpString(out), tok.line, tok.col))
             }
             TokenKind::True => {
                 self.advance();

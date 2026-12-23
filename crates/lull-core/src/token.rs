@@ -37,12 +37,27 @@ impl TokenKind {
     }
 }
 
+/// One piece of an interpolated string token.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StringPart {
+    /// Decoded literal text.
+    Literal(String),
+    /// Source text of a `{expr}` interpolation with the position of its first character.
+    Expr {
+        source: String,
+        line: u32,
+        col: u32,
+    },
+}
+
 /// Token kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenKind {
     // --- Literals ---
     Number(f64),
     String(String),
+    /// A double-quoted string containing at least one `{expr}` interpolation.
+    InterpString(Vec<StringPart>),
     Ident(String),
 
     // --- Keywords ---
@@ -124,6 +139,22 @@ impl TokenKind {
         match self {
             TokenKind::Number(n) => format!("Number({})", n),
             TokenKind::String(s) => format!("String({:?})", s),
+            TokenKind::InterpString(parts) => {
+                let mut out = String::from("InterpString(");
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    match part {
+                        StringPart::Literal(s) => out.push_str(&format!("{:?}", s)),
+                        StringPart::Expr { source, .. } => {
+                            out.push_str(&format!("{{{}}}", source.trim()))
+                        }
+                    }
+                }
+                out.push(')');
+                out
+            }
             TokenKind::Ident(s) => format!("Ident({})", s),
             TokenKind::Var => "var".into(),
             TokenKind::Val => "val".into(),

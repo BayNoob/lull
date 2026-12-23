@@ -583,6 +583,13 @@ impl TempChecker {
             | ExprKind::Bool(_)
             | ExprKind::Nil
             | ExprKind::Ident(_) => {}
+            ExprKind::InterpString(parts) => {
+                for part in parts {
+                    if let InterpPart::Expr(e) = part {
+                        self.check_expr(e)?;
+                    }
+                }
+            }
             ExprKind::Unary(_, e) => self.check_expr(e)?,
             ExprKind::Binary(_, a, b) => {
                 self.check_expr(a)?;

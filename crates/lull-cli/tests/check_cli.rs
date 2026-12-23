@@ -525,6 +525,47 @@ fn double_dash_check_without_file_prints_usage_exit_two() {
 }
 
 #[test]
+fn double_dash_check_accepts_string_interpolation() {
+    let f = write_temp_file(
+        "check_interp_ok",
+        "var x = 2\nprint(\"x={x}, sum={x + 1}\")\n",
+    );
+    let out = run(&["--check", f.to_str().unwrap()]);
+    let expected = format!("OK {}", f.display());
+    assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), expected, "stdout: {:?}", stdout(&out));
+    assert!(!stdout(&out).contains("x=2"), "must not execute the program");
+    assert!(stderr(&out).is_empty(), "stderr: {}", stderr(&out));
+    cleanup(&f);
+}
+
+#[test]
+fn double_dash_check_reports_interpolation_errors_with_real_position() {
+    let f = write_temp_file(
+        "check_interp_err",
+        "var x = 1\nvar s = \"v: {1 + @}\"\n",
+    );
+    let out = run(&["--check", f.to_str().unwrap()]);
+    assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("SyntaxError"), "stderr: {}", err);
+    assert!(err.contains("(2:18)"), "position should be shifted into the source: {}", err);
+    assert!(stdout(&out).is_empty(), "stdout should be empty on error");
+    cleanup(&f);
+
+    let f = write_temp_file(
+        "check_interp_empty_err",
+        "var s = \"a {} b\"\n",
+    );
+    let out = run(&["--check", f.to_str().unwrap()]);
+    assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("Empty interpolation"), "stderr: {}", err);
+    assert!(err.contains("(1:12)"), "position should point at '{{': {}", err);
+    cleanup(&f);
+}
+
+#[test]
 fn check_examples_pass_via_cli() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

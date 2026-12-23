@@ -1129,6 +1129,101 @@ return toString(getter()) + ":" + toString(t.(k)) + ":" + toString(outer_set)
     rt_err("var t = []\nvar k = true\nt.(k) = 1", ErrorKind::TypeError);
 }
 
+// ----------------------------------------------------------------------
+// String interpolation
+// ----------------------------------------------------------------------
+
+#[test]
+fn interpolation_renders_values_like_to_string() {
+    let src = r#"
+var score = 42
+var name = "lull"
+var t = [1]
+return "score: {score}, name: {name}, sum: {1 + 2}, ok: {true}, nope: {false}, nothing: {nil}, table: {t}"
+"#;
+    assert_eq!(
+        eval_str(src),
+        "score: 42, name: lull, sum: 3, ok: true, nope: false, nothing: nil, table: <Table>"
+    );
+
+    assert_eq!(
+        eval_str(r#"var x = 1.5
+return "{x}|{toString(x)}|{2 == 2}|{0 - 7}""#),
+        "1.5|1.5|true|-7"
+    );
+    assert_eq!(eval_str("return typeof(\"x{1}\")"), "String");
+    assert_eq!(eval_str("return \"\".upper() + \"{4}\".upper()"), "4");
+}
+
+#[test]
+fn interpolation_escaped_braces_and_nested_forms() {
+    assert_eq!(
+        eval_str(r#"return "a \{b\} {1 + 2}""#),
+        "a {b} 3"
+    );
+    assert_eq!(eval_str(r#"return "\{x\}""#), "{x}");
+    assert_eq!(
+        eval_str(r#"
+var x = "b"
+var t = [name = "n"]
+var z = [name = "z"]
+return "outer: {"inner {x}"} / {t.name} / {z.name}"
+"#),
+        "outer: inner b / n / z"
+    );
+    assert_eq!(
+        eval_str("var a = 1\nvar b = 2\nreturn \"{(a < b) ? \"yes\" : \"no\"} {a + b * 3}\""),
+        "yes 7"
+    );
+}
+
+#[test]
+fn interpolation_in_functions_closures_and_evaluation_order() {
+    let src = r#"
+var prefix = ">>"
+function greet(name) {
+    var n = 2
+    return "{prefix} hi {name}! n={n} n2={n * n}"
+}
+var count = 0
+var bump = { count = count + 1; return count }
+return greet("lull") + " | " + "{bump()}-{bump()}-{count}"
+"#;
+    assert_eq!(
+        eval_str(src),
+        ">> hi lull! n=2 n2=4 | 1-2-2"
+    );
+
+    let captured = r#"
+function make(tag) {
+    var inner = 5
+    return { return "{tag}:{inner}" }
+}
+var f = make("x")
+return f() + ":" + typeof(f)
+"#;
+    assert_eq!(eval_str(captured), "x:5:Function");
+
+    // Errors inside interpolated expressions propagate normally.
+    rt_err("return \"v={(1 + \"a\")}\"", ErrorKind::TypeError);
+    let e = run_err("return \"{(nil + 1)}\"");
+    assert_kind(&e, ErrorKind::TypeError, "return \"{(nil + 1)}\"");
+
+    // The interpolated expression is single-line; a newline is a syntax error.
+    let e = run_err("var x = 1\nreturn \"a {x +\n1} b\"");
+    assert_kind(&e, ErrorKind::SyntaxError, "newline in interpolation");
+
+    // Escaped braces next to an interpolation.
+    assert_eq!(eval_str(r#"return "\{\{ {1 + 1} \}\}""#), "{{ 2 }}");
+}
+
+#[test]
+fn interpolation_emits_to_string_opcode() {
+    let text = lull_core::disasm("var x = 1\nprint(\"v={x}\")", "test.lull").unwrap();
+    assert!(text.contains("TO_STRING"), "disasm:\n{}", text);
+    assert!(text.contains("ADD"), "disasm:\n{}", text);
+}
+
 #[test]
 fn disasm_jump_targets_are_valid_indices() {
     let src = r#"

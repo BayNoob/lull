@@ -63,7 +63,7 @@ cargo run -p lull-cli -- repl
 
 The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code extension for `.lull` files:
 
-- Syntax highlighting (comments, strings, numbers, keywords, types, user-defined type annotations, `temp.*`, `time.*`/`task.*`, functions, operators)
+- Syntax highlighting (comments, strings and `{expr}` interpolation, numbers, keywords, types, user-defined type annotations, `temp.*`, `time.*`/`task.*`, functions, operators)
 - Autocomplete: keywords, types and document classes, built-in functions and their signatures, `time.`/`task.`/`temp.`/`self.` members, methods after `.`, and variables/functions/parameters/classes in the document
 - Hover signatures and descriptions; `#` and `#[[ ... ]]` comments, bracket matching, auto-closing, indentation
 - Diagnostics from `lull --check` on open/type/save, with quick fixes for `case ==` and unknown types
@@ -75,8 +75,8 @@ The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code exten
 See `editors/vscode-lull/README.md` for installation details; quick paths (pick one):
 
 ```powershell
-code --install-extension editors/vscode-lull/lull-0.3.0.vsix   # if packaged with vsce
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.3.0"
+code --install-extension editors/vscode-lull/lull-0.4.0.vsix   # if packaged with vsce
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.0"
 ```
 
 Then run `Developer: Reload Window` in VS Code and open a `.lull` file. Set `lull.executablePath` in settings if `lull` is not on your `PATH`.
@@ -96,11 +96,12 @@ public function square(n: Number): Number {
     return n * n
 }
 
-print(name + " " + toString(version) + " -> " + toString(square(9)))
+print("{name} {version} -> {square(9)}")
 ```
 
 Key points:
 
+- **Strings:** escapes `\n`, `\t`, `\r`, `\"`, `\\`, `\{`, `\}`; `{expr}` interpolation inserts the value using `toString` rules, for example `"score: {score}"` or nested `"outer: {"inner {x}"}"`; table literals and braces work inside `{ ... }`. Interpolations are single-line; empty or unterminated interpolations and unescaped `}` are syntax errors.
 - **Variables:** `var` is mutable, `val` is constant; `public`/`global` makes something global and exportable at top level. Type annotations are optional (`Number`, `String`, `Boolean`, `Table`, `Function`, `Class`, `Instance`, `Thread`, `Channel`, `Any`, `Nil`).
 - **Functions / closures:** `function name(...) { ... }`, `function(...) { ... }` and 0-parameter `{ ... }` expressions; captured locals are shared as cells.
 - **Classes:** `class { public var field = ...; public function init(...) { ... } }`; `self`, `public`/`private` access control.

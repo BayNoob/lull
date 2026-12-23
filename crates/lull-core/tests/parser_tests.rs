@@ -76,6 +76,16 @@ fn shape(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Number(n) => format!("{}", n),
         ExprKind::String(s) => format!("{:?}", s),
+        ExprKind::InterpString(parts) => {
+            let rendered: Vec<String> = parts
+                .iter()
+                .map(|part| match part {
+                    InterpPart::Literal(s) => format!("{:?}", s),
+                    InterpPart::Expr(e) => format!("{{{}}}", shape(e)),
+                })
+                .collect();
+            format!("(interp {})", rendered.join(" "))
+        }
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Nil => "nil".into(),
         ExprKind::Ident(s) => s.clone(),
@@ -177,6 +187,15 @@ fn strip_expr(e: &Expr) -> Expr {
     let kind = match &e.kind {
         ExprKind::Number(n) => ExprKind::Number(*n),
         ExprKind::String(s) => ExprKind::String(s.clone()),
+        ExprKind::InterpString(parts) => ExprKind::InterpString(
+            parts
+                .iter()
+                .map(|part| match part {
+                    InterpPart::Literal(s) => InterpPart::Literal(s.clone()),
+                    InterpPart::Expr(e) => InterpPart::Expr(strip_expr(e)),
+                })
+                .collect(),
+        ),
         ExprKind::Bool(b) => ExprKind::Bool(*b),
         ExprKind::Nil => ExprKind::Nil,
         ExprKind::Ident(s) => ExprKind::Ident(s.clone()),
@@ -1746,4 +1765,67 @@ fn error_messages_have_line_and_col() {
     assert_eq!(e.line, Some(1));
     // The position is the start of the invalid argument (`temp.left(|1)`).
     assert_eq!(e.col, Some(11));
+}
+
+// ----------------------------------------------------------------------
+// String interpolation
+// ----------------------------------------------------------------------
+
+#[test]
+fn interpolation_expression_parses_to_ast_parts() {
+    assert_eq!(eshape("\"score: {score}\""), "(interp \"score: \" {score})");
+    assert_eq!(eshape("\"{a + 1} and {b * 2}\""), "(interp {(+ a 1)} \" and \" {(* b 2)})");
+    assert_eq!(eshape("\"{a}{b}\""), "(interp {a} {b})");
+    assert_eq!(eshape("\"plain\""), "\"plain\"");
+
+    let e = expr("\"x={a.b(1)}\"");
+    match e.kind {
+        ExprKind::InterpString(parts) => {
+            assert_eq!(parts.len(), 2);
+            assert_eq!(parts[0], InterpPart::Literal("x=".into()));
+            match &parts[1] {
+                InterpPart::Expr(expr) => assert_eq!(shape(expr), "(call (get a b) 1)"),
+                other => panic!("expected expression part, found: {:?}", other),
+            }
+        }
+        other => panic!("expected InterpString, found: {:?}", other),
+    }
+}
+
+#[test]
+fn interpolation_supports_nested_strings_and_tables() {
+    assert_eq!(
+        eshape("\"a {\"b {c}\"} d\""),
+        "(interp \"a \" {(interp \"b \" {c})} \" d\")"
+    );
+    assert_eq!(
+        eshape("\"t={ [name = \"x\"] }\""),
+        "(interp \"t=\" {[(named \"name\" \"x\")]})"
+    );
+    assert_eq!(eshape("\"\\{not\\} {x}\""), "(interp \"{not} \" {x})");
+}
+
+#[test]
+fn interpolation_errors_are_syntax_errors_with_positions() {
+    let e = assert_syntax_err("\"a {} b\"");
+    assert!(e.message.contains("Empty interpolation"), "message: {}", e.message);
+    assert_eq!((e.line, e.col), (Some(1), Some(4)));
+
+    let e = assert_syntax_err("var x = 0\nvar s = \"v: {1 + @}\"");
+    assert_eq!(e.kind, ErrorKind::SyntaxError);
+    assert_eq!((e.line, e.col), (Some(2), Some(18)), "message: {}", e.message);
+
+    let e = assert_syntax_err("var x = 0\nvar s = \"{1 2}\"");
+    assert_eq!(e.kind, ErrorKind::SyntaxError);
+    assert!(
+        e.message.contains("string interpolation"),
+        "message: {}",
+        e.message
+    );
+    assert_eq!((e.line, e.col), (Some(2), Some(13)), "message: {}", e.message);
+
+    // Errors inside a nested interpolation inside a nested string keep real positions.
+    let e = assert_syntax_err("var x = 0\nvar s = \"out {\"in {1 +}\"} end\"");
+    assert_eq!(e.kind, ErrorKind::SyntaxError);
+    assert!(e.line.is_some(), "line missing: {}", e);
 }
