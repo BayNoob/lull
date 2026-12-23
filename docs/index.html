@@ -62,7 +62,7 @@
 
         <p class="nav-title">Tooling</p>
         <a href="#tooling">VS Code extension</a>
-        <a href="#windows">Windows installer</a>
+        <a href="#windows">Downloads &amp; installers</a>
         <a class="nav-ext" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases &amp; downloads <span aria-hidden="true">↗</span></a>
 
         <p class="nav-title">Project</p>
@@ -475,14 +475,28 @@ fn main() {
       </section>
 
       <section id="windows">
-        <h2>Windows installer</h2>
-        <p>Every <code>v*</code> release attaches three Windows artifacts to <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <h2>Downloads &amp; installers</h2>
+        <p>Every <code>v*</code> release attaches Windows, Linux, and macOS builds to <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
+        <h3>Windows</h3>
         <ul>
           <li><code>lull-0.4.3-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.4.3.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
           <li><code>lull-0.4.3-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
           <li><code>lull-0.4.3.vsix</code> — VS Code extension package.</li>
         </ul>
-        <p>Prefer a source checkout? Build with <code>cargo build --release</code>, then optionally register the per-user <code>.lull</code> association with the manual scripts (no admin rights; keys live under <code>HKCU:\Software\Classes</code>):</p>
+        <h3>Linux x64 (Debian, Ubuntu, Arch, generic)</h3>
+        <ul>
+          <li><code>lull-0.4.3-linux-x64.tar.gz</code> — statically linked musl binary with README and LICENSE; extract and put <code>lull</code> on <code>PATH</code>, for example <code>tar -xzf lull-0.4.3-linux-x64.tar.gz &amp;&amp; sudo install -m 755 lull /usr/local/bin/lull</code>. Works across x86_64 Linux distributions, including Debian/Ubuntu and Arch.</li>
+          <li><code>lull_0.4.3_amd64.deb</code> — Debian/Ubuntu package; install with <code>sudo dpkg -i lull_0.4.3_amd64.deb</code> or <code>sudo apt install ./lull_0.4.3_amd64.deb</code>.</li>
+          <li><code>PKGBUILD</code> — Arch Linux build recipe. Download it together with <code>lull-0.4.3-linux-x64.tar.gz</code> into one folder and run <code>makepkg -si</code>.</li>
+        </ul>
+        <h3>macOS</h3>
+        <ul>
+          <li><code>lull-0.4.3-macos-arm64.tar.gz</code> — Apple Silicon build; extract and run <code>./lull</code>, or move it onto <code>PATH</code>.</li>
+          <li><code>lull-0.4.3-macos-x64.tar.gz</code> — Intel build; same usage.</li>
+        </ul>
+        <p>macOS binaries are not code-signed or notarized in this release. Gatekeeper may block the first launch; allow it under System Settings → Privacy &amp; Security → Open Anyway, or run <code>xattr -d com.apple.quarantine ./lull</code> after extracting.</p>
+        <h3>Windows source scripts</h3>
+        <p>Prefer a source checkout? Build with <code>cargo build --release</code>, then optionally register the per-user <code>.lull</code> association with the manual Windows scripts (no admin rights; keys live under <code>HKCU:\Software\Classes</code>):</p>
         <pre><code class="language-powershell">cargo build --release
 powershell -ExecutionPolicy Bypass -File scripts\windows\install-lull-windows.ps1
 # undo later:

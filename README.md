@@ -185,17 +185,28 @@ skills/                 AI/agent development workflow and test matrix (project t
 SPEC.md                 Language specification (single source of truth)
 ```
 
-## Windows install, file association and icon
+## Install on Windows, Linux and macOS
 
-### Download the release installer
+### Download the release artifacts
 
-Every `v*` release attaches these Windows artifacts to [GitHub Releases](https://github.com/BayNoob/lull/releases):
+Every `v*` release attaches Windows, Linux, and macOS builds to [GitHub Releases](https://github.com/BayNoob/lull/releases):
 
+**Windows**
 - `lull-0.4.3-windows-x64-setup.exe` — per-user Inno Setup installer; no administrator rights required. Installs `lull.exe`, the icon, README, LICENSE, and the double-click runner into `%LOCALAPPDATA%\Programs\lull`, adds that folder to the current user's `PATH` (without duplicating entries) and removes it on uninstall. An enabled-by-default task registers `.lull` files with the lull icon and the pause-on-exit runner; the normal CLI (`lull file.lull`) never pauses. An optional task installs the bundled `lull-0.4.3.vsix` when the `code` command is on `PATH`.
 - `lull-0.4.3-windows-x64.zip` — portable archive containing `lull.exe`, `assets/lull-icon.ico`, `scripts/windows/*`, `README.md`, and `LICENSE`; extract it and run `lull.exe`, or run the bundled association script if desired.
 - `lull-0.4.3.vsix` — VS Code extension package.
 
-Alternatively, build from source with `cargo build --release` and use the manual scripts below.
+**Linux x64 (Debian, Ubuntu, Arch, generic)**
+- `lull-0.4.3-linux-x64.tar.gz` — statically linked musl binary with `README.md` and `LICENSE`; extract it and put `lull` on your `PATH` (for example `tar -xzf lull-0.4.3-linux-x64.tar.gz && sudo install -m 755 lull /usr/local/bin/lull`). Works across x86_64 Linux distributions, including Debian/Ubuntu and Arch.
+- `lull_0.4.3_amd64.deb` — Debian/Ubuntu package; install with `sudo dpkg -i lull_0.4.3_amd64.deb` (or `sudo apt install ./lull_0.4.3_amd64.deb`).
+- `PKGBUILD` — Arch Linux build recipe. Download it together with `lull-0.4.3-linux-x64.tar.gz` into one folder and run `makepkg -si`.
+
+**macOS**
+- `lull-0.4.3-macos-arm64.tar.gz` — Apple Silicon build; extract and run `./lull`, or move it onto your `PATH`.
+- `lull-0.4.3-macos-x64.tar.gz` — Intel build; same usage.
+- macOS binaries are not code-signed or notarized in this release. On first launch Gatekeeper may block them; allow the binary under System Settings → Privacy & Security → Open Anyway, or run `xattr -d com.apple.quarantine ./lull` after extracting.
+
+Alternatively, build from source with `cargo build --release` and use the manual scripts below on Windows.
 
 ### Manual scripts (from source)
 

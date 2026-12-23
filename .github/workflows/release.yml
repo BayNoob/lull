@@ -16,9 +16,12 @@ permissions:
   contents: write
 
 jobs:
-  windows-release:
-    name: Build Windows release artifacts
-    runs-on: windows-latest
+  prepare:
+    name: Determine and verify version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
 
     steps:
       - name: Checkout
@@ -64,6 +67,15 @@ jobs:
           "tag=v$version" >> $env:GITHUB_OUTPUT
           Write-Host "Releasing lull $version (tag v$version)"
 
+  windows-release:
+    name: Build Windows artifacts
+    needs: prepare
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -78,7 +90,7 @@ jobs:
         run: |
           $output = (& .\target\release\lull.exe --version | Out-String).Trim()
           if ($LASTEXITCODE -ne 0) { throw "lull --version exited with $LASTEXITCODE" }
-          $expected = "lull ${{ steps.version.outputs.version }}"
+          $expected = "lull ${{ needs.prepare.outputs.version }}"
           if ($output -ne $expected) {
             throw "Expected '$expected' from lull --version, got '$output'"
           }
@@ -88,7 +100,7 @@ jobs:
         shell: pwsh
         working-directory: editors/vscode-lull
         run: |
-          $version = "${{ steps.version.outputs.version }}"
+          $version = "${{ needs.prepare.outputs.version }}"
           npx --yes @vscode/vsce package --allow-missing-repository --out "lull-$version.vsix"
           if ($LASTEXITCODE -ne 0) { throw "vsce package failed with exit code $LASTEXITCODE" }
           if (-not (Test-Path "lull-$version.vsix")) { throw "Expected VSIX lull-$version.vsix was not created" }
@@ -96,7 +108,7 @@ jobs:
       - name: Stage portable archive
         shell: pwsh
         run: |
-          $version = "${{ steps.version.outputs.version }}"
+          $version = "${{ needs.prepare.outputs.version }}"
           $stage = Join-Path $env:RUNNER_TEMP "lull-portable"
           if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
           New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage "assets"), (Join-Path $stage "scripts\windows") | Out-Null
@@ -108,6 +120,7 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "dist\lull-$version-windows-x64.zip" -Force
+          Copy-Item "editors\vscode-lull\lull-$version.vsix" "dist\lull-$version.vsix" -Force
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
@@ -115,7 +128,7 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: |
-          $version = "${{ steps.version.outputs.version }}"
+          $version = "${{ needs.prepare.outputs.version }}"
           $candidates = @(
             "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
             "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
@@ -130,17 +143,200 @@ jobs:
           $setup = "dist\lull-$version-windows-x64-setup.exe"
           if (-not (Test-Path $setup)) { throw "Expected installer $setup was not created" }
 
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux-release:
+    name: Build Linux artifacts (Debian, Arch, generic x64)
+    needs: prepare
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Build static Linux CLI
+        run: cargo build --release -p lull-cli --target x86_64-unknown-linux-musl
+
+      - name: Verify CLI version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          out="$(./target/x86_64-unknown-linux-musl/release/lull --version)"
+          if [ "$out" != "lull $version" ]; then
+            echo "Expected 'lull $version' from lull --version, got '$out'" >&2
+            exit 1
+          fi
+          echo "$out"
+          file ./target/x86_64-unknown-linux-musl/release/lull
+
+      - name: Package Linux tarball, Arch PKGBUILD and Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          binary="target/x86_64-unknown-linux-musl/release/lull"
+          mkdir -p dist
+
+          stage="$(mktemp -d)"
+          cp "$binary" "$stage/lull"
+          cp README.md LICENSE "$stage/"
+          chmod +x "$stage/lull"
+          tar -czf "dist/lull-${version}-linux-x64.tar.gz" -C "$stage" lull README.md LICENSE
+          sha="$(sha256sum "dist/lull-${version}-linux-x64.tar.gz" | awk '{print $1}')"
+
+          cat > dist/PKGBUILD <<EOF
+          pkgname=lull
+          pkgver=${version}
+          pkgrel=1
+          pkgdesc="Quiet syntax. Zero noise. A small scripting language with a Rust bytecode VM."
+          arch=('x86_64')
+          url="https://github.com/BayNoob/lull"
+          license=('MIT')
+          source=("lull-${version}-linux-x64.tar.gz")
+          sha256sums=('${sha}')
+
+          package() {
+            install -Dm755 "\${srcdir}/lull" "\${pkgdir}/usr/bin/lull"
+            install -Dm644 "\${srcdir}/README.md" "\${pkgdir}/usr/share/doc/lull/README.md"
+            install -Dm644 "\${srcdir}/LICENSE" "\${pkgdir}/usr/share/doc/lull/LICENSE"
+          }
+          EOF
+
+          debroot="dist/deb/lull_${version}_amd64"
+          mkdir -p "$debroot/DEBIAN" "$debroot/usr/bin" "$debroot/usr/share/doc/lull"
+          install -m 755 "$binary" "$debroot/usr/bin/lull"
+          install -m 644 README.md "$debroot/usr/share/doc/lull/README.md"
+          install -m 644 LICENSE "$debroot/usr/share/doc/lull/LICENSE"
+          cat > "$debroot/DEBIAN/control" <<EOF
+          Package: lull
+          Version: ${version}
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Maintainer: lull contributors <BayNoob@users.noreply.github.com>
+          Homepage: https://baynoob.github.io/lull/
+          Description: Quiet syntax. Zero noise.
+           lull is a small scripting language built on a Rust bytecode compiler,
+           stack-based VM, and embeddable core engine.
+          EOF
+          dpkg-deb --build --root-owner-group "$debroot" "dist/lull_${version}_amd64.deb"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+  macos-release:
+    name: Build macOS artifacts (arm64 and x64)
+    needs: prepare
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Build macOS binaries
+        run: |
+          set -euo pipefail
+          cargo build --release -p lull-cli --target aarch64-apple-darwin
+          cargo build --release -p lull-cli --target x86_64-apple-darwin
+
+      - name: Verify CLI version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          expected="lull $version"
+          host_arch="$(uname -m)"
+          if [ "$host_arch" = "arm64" ]; then
+            native="aarch64-apple-darwin"
+          else
+            native="x86_64-apple-darwin"
+          fi
+          out="$(./target/$native/release/lull --version)"
+          if [ "$out" != "$expected" ]; then
+            echo "Expected '$expected' from lull --version, got '$out'" >&2
+            exit 1
+          fi
+          echo "$out (native $native, host $host_arch)"
+          file ./target/aarch64-apple-darwin/release/lull ./target/x86_64-apple-darwin/release/lull
+
+      - name: Package macOS archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist
+          for pair in "aarch64-apple-darwin arm64" "x86_64-apple-darwin x64"; do
+            set -- $pair
+            target="$1"
+            arch="$2"
+            stage="$(mktemp -d)"
+            cp "target/$target/release/lull" "$stage/lull"
+            cp README.md LICENSE "$stage/"
+            chmod +x "$stage/lull"
+            tar -czf "dist/lull-${version}-macos-${arch}.tar.gz" -C "$stage" lull README.md LICENSE
+          done
+          ls -la dist
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, windows-release, linux-release, macos-release]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: release-*
+          merge-multiple: true
+
+      - name: List release artifacts
+        run: ls -la dist
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: lull ${{ steps.version.outputs.version }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: lull ${{ needs.prepare.outputs.version }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: |
-            dist/lull-${{ steps.version.outputs.version }}-windows-x64-setup.exe
-            dist/lull-${{ steps.version.outputs.version }}-windows-x64.zip
-            editors/vscode-lull/lull-${{ steps.version.outputs.version }}.vsix
+          files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
