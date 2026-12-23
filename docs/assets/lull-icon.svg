@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="lull logo">
+  <title>lull</title>
+  <rect x="10" y="10" width="236" height="236" rx="56" fill="#4F46E5"/>
+  <mask id="moon">
+    <rect width="256" height="256" fill="#000"/>
+    <circle cx="104" cy="128" r="64" fill="#fff"/>
+    <circle cx="126" cy="114" r="50" fill="#000"/>
+  </mask>
+  <rect width="256" height="256" fill="#FBBF24" mask="url(#moon)"/>
+  <rect x="176" y="148" width="46" height="16" rx="8" fill="#99F6E4"/>
+</svg>

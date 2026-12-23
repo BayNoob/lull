@@ -1,6 +1,23 @@
-# lull (`.lull`)
+<div align="center">
+  <img src="assets/lull-icon-128.png" width="112" height="112" alt="lull logo">
+  <h1>lull</h1>
+  <p><strong>Quiet syntax. Zero noise.</strong><br>
+  A small scripting language built on a Rust bytecode compiler, stack VM, and embeddable core engine.</p>
+  <p>
+    <a href="https://baynoob.github.io/lull/"><strong>Documentation</strong></a> &middot;
+    <a href="SPEC.md"><strong>Specification</strong></a> &middot;
+    <a href="examples/main.lull"><strong>Examples</strong></a> &middot;
+    <a href="https://github.com/BayNoob/lull"><strong>GitHub</strong></a>
+  </p>
+  <p>
+    <a href="https://baynoob.github.io/lull/"><img alt="Documentation" src="https://img.shields.io/badge/docs-online-5B4BFF?style=flat-square"></a>
+    <img alt="Rust std only" src="https://img.shields.io/badge/Rust-std%20only-FBBF24?style=flat-square&logo=rust&logoColor=1E1B4B">
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-99F6E4?style=flat-square"></a>
+    <a href="SPEC.md"><img alt="Spec v0.1" src="https://img.shields.io/badge/spec-v0.1-312E81?style=flat-square"></a>
+  </p>
+</div>
 
-`lull` is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide.
+`lull` (`.lull`) is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide, and the full guide is published at **https://baynoob.github.io/lull/**.
 
 - No external crate dependencies (only `std`).
 - `crates/lull-core` never touches the outside world directly: all I/O goes through the `Host` trait.
@@ -75,8 +92,8 @@ The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code exten
 See `editors/vscode-lull/README.md` for installation details; quick paths (pick one):
 
 ```powershell
-code --install-extension editors/vscode-lull/lull-0.4.0.vsix   # if packaged with vsce
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.0"
+code --install-extension editors/vscode-lull/lull-0.4.1.vsix   # if packaged with vsce
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.1"
 ```
 
 Then run `Developer: Reload Window` in VS Code and open a `.lull` file. Set `lull.executablePath` in settings if `lull` is not on your `PATH`.

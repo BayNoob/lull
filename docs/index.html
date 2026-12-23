@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lull — Quiet syntax. Zero noise.</title>
+  <meta name="description" content="lull is a small scripting language built on a Rust bytecode compiler, stack VM, and embeddable engine.">
+  <meta name="theme-color" content="#15103A">
+  <meta property="og:title" content="lull — Quiet syntax. Zero noise.">
+  <meta property="og:description" content="A small scripting language built on a Rust bytecode compiler, stack VM, and embeddable engine.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://baynoob.github.io/lull/">
+  <meta property="og:image" content="https://baynoob.github.io/lull/assets/social-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="assets/lull-icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="lull documentation home">
+      <img src="assets/lull-icon.svg" width="30" height="30" alt="">
+      <span>lull</span>
+    </a>
+    <div class="topbar-actions">
+      <a class="topbar-link" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+        <span class="theme-icon" aria-hidden="true">◐</span>
+      </button>
+      <button class="icon-btn menu-btn" id="menuToggle" type="button" aria-label="Open navigation" aria-expanded="false">
+        <span aria-hidden="true">☰</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+      <nav>
+        <p class="nav-title">Getting started</p>
+        <a href="#overview">Overview</a>
+        <a href="#quickstart">Quick start</a>
+        <a href="#cli">CLI reference</a>
+
+        <p class="nav-title">Language guide</p>
+        <a href="#variables">Variables &amp; types</a>
+        <a href="#strings">Strings &amp; interpolation</a>
+        <a href="#tables">Tables</a>
+        <a href="#control-flow">Control flow</a>
+        <a href="#functions">Functions &amp; closures</a>
+        <a href="#classes">Classes</a>
+        <a href="#temp">temp quotas</a>
+        <a href="#errors">Error handling</a>
+        <a href="#modules">Modules</a>
+        <a href="#concurrency">Concurrency</a>
+        <a href="#stdlib">Standard library</a>
+
+        <p class="nav-title">Beyond the language</p>
+        <a href="#embedding">Rust embedding</a>
+        <a href="#examples">Examples</a>
+        <a href="#roadmap">Status &amp; roadmap</a>
+      </nav>
+      <div class="sidebar-footer">
+        <a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">Language specification ↗</a>
+        <a href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">Source on GitHub ↗</a>
+      </div>
+    </aside>
+
+    <main id="content">
+      <section class="hero" id="top">
+        <div class="hero-inner">
+          <img class="hero-logo" src="assets/lull-icon.svg" width="132" height="132" alt="lull logo: a crescent moon and a cursor underscore">
+          <p class="eyebrow">v0.1 · Rust bytecode VM · std only</p>
+          <h1>Quiet syntax.<br><span class="grad">Zero noise.</span></h1>
+          <p class="lead">lull is a small scripting language built on a bytecode compiler, stack VM, and embeddable core engine. It gives you classes, closures, quotas, and isolated tasks with a compact, readable syntax — and a runtime you can embed in Rust.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#quickstart">Get started</a>
+            <a class="btn btn-ghost" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">View on GitHub</a>
+          </div>
+          <div class="hero-code">
+            <div class="hero-code-bar"><span></span><span></span><span></span></div>
+            <pre><code class="language-lull" data-nocopy>var name = "lull"
+var score = 42
+print("{name}: {score} — {(score &gt; 10) ? "ready" : "waiting"}")</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="overview">
+        <h2>Overview</h2>
+        <p>lull (<code>.lull</code>) compiles source to bytecode and runs it on a stack-based virtual machine. The core crate is pure Rust with <strong>no external dependencies</strong>; all I/O, modules, time, and sleep go through a <code>Host</code> trait so you can sandbox or embed it anywhere.</p>
+        <div class="cards">
+          <article class="card">
+            <h3>Bytecode VM</h3>
+            <p>Lexer → parser → AST → bytecode compiler → stack VM. No tree-walking interpreter, fixed local slots, and readable disassembly.</p>
+          </article>
+          <article class="card">
+            <h3>Zero-cost variables</h3>
+            <p>Normal <code>var</code> and <code>val</code> slots carry no counter overhead. Declare a quota only when you want one with <code>temp(read, write)</code>.</p>
+          </article>
+          <article class="card">
+            <h3>Host-isolated core</h3>
+            <p><code>lull-core</code> never touches stdio, files, the clock, or OS sleep directly. The CLI supplies <code>StdHost</code>; embedded users supply their own.</p>
+          </article>
+          <article class="card">
+            <h3>Isolated tasks</h3>
+            <p><code>task.spawn</code> and <code>task.thread</code> run on an isolated VM and communicate over a <code>Channel</code> — no global variable mutex.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="quickstart">
+        <h2>Quick start</h2>
+        <p>All you need is a Rust toolchain (<code>cargo</code> and <code>rustc</code>).</p>
+        <pre><code class="language-powershell">git clone https://github.com/BayNoob/lull.git
+cd lull
+cargo build --release
+cargo test --workspace</code></pre>
+        <p>Run an example, check a file without executing it, or inspect its bytecode:</p>
+        <pre><code class="language-powershell">cargo run --release -p lull-cli -- run examples/main.lull
+cargo run --release -p lull-cli -- --check examples/main.lull
+cargo run --release -p lull-cli -- disasm examples/main.lull
+cargo run --release -p lull-cli -- repl</code></pre>
+        <div class="callout">
+          <strong>Shorthand:</strong> if the only argument ends with <code>.lull</code>, <code>run</code> is assumed — <code>lull file.lull</code> is the same as <code>lull run file.lull</code>. Exit codes: <code>0</code> success, <code>1</code> file/compile/runtime error, <code>2</code> usage error.
+        </div>
+      </section>
+
+      <section id="variables">
+        <h2>Variables &amp; types</h2>
+        <p>Declare mutable variables with <code>var</code> and constants with <code>val</code>. Types are optional; when written, they are checked at runtime on assignment, parameter passing, and <code>return</code>.</p>
+        <pre><code class="language-lull">var score: Number = 42
+val title: String = "lull"
+var anything = nil
+
+# Visibility / scope aliases
+public var exported = "global"
+local var hidden = 1
+
+# A class value also works as a type annotation
+val Player = class {
+    public var name: String = "?"
+}
+
+function greet(p: Player): String {
+    return "hi " + p.name
+}</code></pre>
+        <p>Built-in types: <code>Number</code>, <code>String</code>, <code>Boolean</code>, <code>Table</code>, <code>Function</code>, <code>Class</code>, <code>Instance</code>, <code>Thread</code>, <code>Channel</code>, <code>Any</code>, and <code>Nil</code>. <code>typeof(x)</code> returns the type name.</p>
+      </section>
+
+      <section id="strings">
+        <h2>Strings &amp; interpolation</h2>
+        <p>Strings are UTF-8 double-quoted literals with escapes <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\"</code>, <code>\\</code>, <code>\{</code>, and <code>\}</code>. An unescaped <code>}</code> in a string is a syntax error.</p>
+        <p>Write <code>{expr}</code> to interpolate an expression. The result is converted with the same rules as <code>toString</code> and <code>print</code>, evaluated left to right, and concatenated into a <code>String</code>.</p>
+        <pre><code class="language-lull">var name = "lull"
+var score = 42
+
+print("score: {score}")                         # score: 42
+print("{name} is {(score &gt; 10) ? "hot" : "cold"}") # lull is hot
+print("literal braces: \{not interpolated\}")    # literal braces: {not interpolated}
+print("nested: {"inner {name}"}")                # nested: inner lull</code></pre>
+        <div class="callout">
+          <strong>Rules:</strong> interpolations are single-line and may contain nested strings, nested interpolations, table literals, and nested braces. Empty or unterminated interpolations (<code>{}</code>, <code>{x</code>) are syntax errors with the real source position.
+        </div>
+        <p>String methods: <code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code>. Concatenation is explicit: <code>String + String</code> works, while <code>"a" + 1</code> raises <code>TypeError</code>.</p>
+      </section>
+
+      <section id="tables">
+        <h2>Tables</h2>
+        <p>A single <code>Table</code> type combines an array and a map. Positional elements are 0-based; other keys live separately. Create tables only with <code>[...]</code> (<code>{...}</code> is a closure), and use <code>=</code> for keys.</p>
+        <pre><code class="language-lull">var dynamicKey = "site"
+
+var data = [
+    "first",                    # key 0 (Number)
+    "second",                   # key 1 (Number)
+    name = "lull",              # key "name" (String)
+    "0" = "string zero",        # separate from key 0
+    (-1) = "minus one",
+    (dynamicKey) = "value"      # expression key needs parentheses
+]
+
+print(data.(0))        # first
+print(data.("0"))      # string zero
+print(data.name)       # lull
+print(data.site)       # value
+print(data.("len"))    # raw key; data.len() calls the method</code></pre>
+        <p>Square-bracket indexing is rejected: <code>data[0]</code> is a <code>SyntaxError</code>. Table methods: <code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code>.</p>
+      </section>
+
+      <section id="control-flow">
+        <h2>Control flow</h2>
+        <p>lull keeps familiar forms and makes <code>switch</code> multi-match: every matching <code>case</code> runs in order until a <code>break</code>. Inside a <code>case</code>, <code>break</code> exits only that <code>switch</code>.</p>
+        <pre><code class="language-lull">var score = 12
+
+switch {
+    case score &gt; 5  { print("above 5") }
+    case score &gt; 10 { print("above 10"); break }
+    case score &gt; 11 { print("not reached") }
+    default         { print("none") }
+}
+
+var i = 0
+while i &lt; 3 do { i++ }
+
+repeat {
+    i--
+} until i == 0
+
+for n = 0, n &lt; 5, n++ do {
+    if n == 2 { continue }
+    if n == 4 { break }
+}
+
+for k, v in pairs(data) do {
+    print("{k} = {v}")
+}
+
+loop(500) {          # optional delay in microseconds
+    break
+}</code></pre>
+        <p>Also available: <code>if</code> / <code>elseif</code> / <code>else</code>, ternaries (<code>cond ? a : b</code>), short-circuit <code>and</code> / <code>or</code>, and <code>break</code> / <code>continue</code> for loops.</p>
+      </section>
+
+      <section id="functions">
+        <h2>Functions &amp; closures</h2>
+        <p>Named functions, parameterized anonymous functions, and zero-parameter closures all share the same closure machinery. Captured locals move to the heap as shared cells when the scope closes.</p>
+        <pre><code class="language-lull">function square(n: Number): Number {
+    return n * n
+}
+
+function add(a: Number, b: Number = 0) {
+    return a + b
+}
+
+var double = function(x) { return x * 2 }
+
+var count = 0
+var bump = {
+    count = count + 1
+    return count
+}
+
+print(square(9), add(2), double(5), bump(), bump())</code></pre>
+        <p>A <code>{ ... }</code> in expression position is a zero-parameter closure; after control keywords it is a normal control block. Default parameter values apply when the argument is missing or <code>nil</code>.</p>
+      </section>
+
+      <section id="classes">
+        <h2>Classes</h2>
+        <p>Classes are first-class values. Instantiate them by calling the class value — there is no <code>new</code> keyword. Inside methods, <code>self</code> is implicit.</p>
+        <pre><code class="language-lull">public val Player = class {
+    public var name: String = "Unnamed"
+    private var hp: Number = 100
+
+    public function init(name: String, hp: Number) {
+        self.name = name
+        self.hp = hp
+    }
+
+    public function takeDamage(amount: Number) {
+        self.hp = self.hp - amount
+        if self.hp &lt; 0 { self.hp = 0 }
+    }
+
+    public function getHp(): Number {
+        return self.hp
+    }
+}
+
+var p = Player("BayNoob", 100)
+p.takeDamage(25)
+print("{p.name} has {p.getHp()} HP")</code></pre>
+        <p>Members default to <strong>private</strong>; <code>public</code> exposes them. Reading or calling a private member from outside raises <code>AccessError</code>. Inheritance (<code>class(Parent)</code>) is on the roadmap.</p>
+      </section>
+
+      <section id="temp">
+        <h2>temp quotas</h2>
+        <p>Attach a mutable-access quota to a variable with <code>temp(read, write)</code>. Use <code>_</code> for an unlimited side. Normal variables never pay for this.</p>
+        <pre><code class="language-lull">temp(2, 1) var key: String = "ABC"
+
+print(temp.left(key).read)   # 2 — reading key consumes 1
+key = "XYZ"                  # write quota 1 → 0
+temp.lock(key)               # both allowances become 0
+
+try {
+    print(key)
+} catch err: TempExpiredError {
+    print("expired at line {err.line}")
+}
+
+temp.reset(key, 2, 1)        # alias of temp.set
+print(key)                   # revived</code></pre>
+        <p>Helpers are compiler special forms and do not consume quota: <code>temp.left(x)</code>, <code>temp.set(x, r, w)</code> / <code>temp.reset(x, r, w)</code>, <code>temp.add(x, dr, dw)</code>, and <code>temp.lock(x)</code>. Invalid usage raises <code>TempError</code>.</p>
+      </section>
+
+      <section id="errors">
+        <h2>Error handling</h2>
+        <p>Catch runtime errors with <code>try</code> / <code>catch</code>. A caught error is a table with <code>kind</code>, <code>message</code>, <code>line</code>, and <code>file</code>. Typed and chained catch clauses let you handle specific kinds in order.</p>
+        <pre><code class="language-lull">try {
+    error("something went wrong")
+} catch err: TypeError {
+    print("type problem")
+} catch err {
+    print("{err.kind}: {err.message} at line {err.line}")
+}</code></pre>
+        <p>Standard kinds: <code>SyntaxError</code>, <code>TypeError</code>, <code>MutabilityError</code>, <code>TempExpiredError</code>, <code>TempError</code>, <code>AccessError</code>, <code>ValueError</code>, <code>ImportError</code>, and <code>RuntimeError</code>. A typed clause that does not match rethrows the original error so the next clause can try.</p>
+      </section>
+
+      <section id="modules">
+        <h2>Modules</h2>
+        <p>Load another file with <code>import</code>. The <code>.lull</code> extension is added automatically when missing, resolution goes through the <code>Host</code>, results are cached, and cycles raise <code>ImportError</code>.</p>
+        <pre><code class="language-lull">var math = import("math_util.lull")
+print(math.add(3, 4))
+
+# math_util.lull
+public function add(a: Number, b: Number): Number {
+    return a + b
+}</code></pre>
+        <p>If a module has no explicit <code>return</code>, the result is a table containing its top-level <code>public</code> / <code>global</code> definitions. An explicit <code>return</code> overrides that table.</p>
+      </section>
+
+      <section id="concurrency">
+        <h2>Concurrency</h2>
+        <p><code>task.spawn</code> and <code>task.thread</code> start a new lightweight VM with copied arguments and shared <code>Host</code>. Threads talk through channels instead of sharing mutable globals.</p>
+        <pre><code class="language-lull">var ch = task.channel()
+var t = task.thread(function(channel) {
+    time.wait(0.02)
+    channel.send("channel-ok")
+}, ch)
+
+t.start()
+var msg = ch.recv()
+t.join()
+print(msg)           # channel-ok
+print(t.status())    # done</code></pre>
+        <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, and <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"cancelled"</code>). Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>. Cancellation is cooperative and checked at safe points.</p>
+      </section>
+
+      <section id="stdlib">
+        <h2>Standard library</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Area</th><th>Available in v0.1</th></tr></thead>
+            <tbody>
+              <tr><td>General</td><td><code>print(...)</code>, <code>input(prompt?)</code>, <code>pairs(tbl)</code>, <code>len(x)</code>, <code>typeof(x)</code>, <code>toString(x)</code>, <code>toNumber(x)</code>, <code>error(msg)</code></td></tr>
+              <tr><td>String</td><td><code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code></td></tr>
+              <tr><td>Number</td><td><code>.toString()</code>, <code>.floor()</code>, <code>.ceil()</code>, <code>.abs()</code></td></tr>
+              <tr><td>Table</td><td><code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code></td></tr>
+              <tr><td>time</td><td><code>time.sleep(s)</code>, <code>time.wait(s)</code>, <code>time.clock()</code>, <code>time.os()</code>, <code>time.date(fmt?)</code></td></tr>
+              <tr><td>task</td><td><code>task.spawn(fn, ...)</code>, <code>task.thread(fn, ...)</code>, <code>task.channel()</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>pairs</code> is only valid as <code>for k, v in pairs(tbl)</code>. <code>print</code> joins arguments with a single space and returns <code>nil</code>; integer-valued numbers print without <code>.0</code>.</p>
+      </section>
+
+      <section id="cli">
+        <h2>CLI reference</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+            <tbody>
+              <tr><td><code>lull run &lt;file.lull&gt;</code></td><td>Runs a program with <code>StdHost</code> (stdout/stdin, file modules, clock, sleep).</td></tr>
+              <tr><td><code>lull check &lt;file.lull&gt;</code></td><td>Lexes, parses, and runs <code>temp</code> pre-checks; prints <code>OK &lt;file&gt;</code>.</td></tr>
+              <tr><td><code>lull --check &lt;file.lull&gt;</code></td><td>Adds bytecode compilation without executing; prints <code>OK &lt;file&gt;</code> or <code>Kind: message (line:col)</code>. Used by the VS Code extension.</td></tr>
+              <tr><td><code>lull disasm &lt;file.lull&gt;</code></td><td>Prints readable bytecode with opcode indices, mnemonics, operands, and lines.</td></tr>
+              <tr><td><code>lull repl</code></td><td>Interactive session with a persistent global environment; declarations survive, last non-nil expression prints.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="embedding">
+        <h2>Rust embedding</h2>
+        <p>Add <code>lull-core</code> to your Rust project, implement <code>Host</code>, and call into the engine. You can register typed Rust functions, raw natives, and a step limit for sandboxed execution.</p>
+        <pre><code class="language-rust">use std::sync::Arc;
+use lull_core::{Engine, ErrorKind, Host, NativeCtx, Value};
+
+struct SandboxHost;
+
+impl Host for SandboxHost {
+    // print, input, resolve_module, load_module, clock_secs,
+    // unix_secs, format_date, sleep_secs, sleep_micros ...
+}
+
+fn main() {
+    let mut engine = Engine::new(Arc::new(SandboxHost));
+    engine.register_fn("square", |x: f64| x * x);
+    engine.register_native("sum", |_ctx: &amp;mut NativeCtx, args: &amp;[Value]| {
+        let total = args.iter().filter_map(|v| v.as_number()).sum();
+        Ok(Value::Number(total))
+    });
+
+    let value = engine.run("return square(9) + sum(2, 3)", "embed.lull").unwrap();
+    println!("result = {}", value.to_display_string());
+
+    // Fuel limit: stops runaway scripts with RuntimeError
+    let mut limited = Engine::new(Arc::new(SandboxHost)).with_max_steps(50);
+    let result = limited.run("loop(1000) { }", "sandbox.lull");
+    assert!(matches!(result, Err(e) if e.kind == ErrorKind::RuntimeError));
+}</code></pre>
+        <p>The full working example lives in <a href="https://github.com/BayNoob/lull/tree/main/examples/embed_rust" target="_blank" rel="noopener"><code>examples/embed_rust</code></a>. Run it with <code>cargo run -p lull-embed-example</code>.</p>
+      </section>
+
+      <section id="examples">
+        <h2>Examples</h2>
+        <ul class="link-list">
+          <li><a href="https://github.com/BayNoob/lull/blob/main/examples/main.lull" target="_blank" rel="noopener"><code>examples/main.lull</code></a> — end-to-end tour: modules, tables, <code>temp</code>, <code>switch</code>, loops, classes, threads, channels, and <code>time</code>.</li>
+          <li><a href="https://github.com/BayNoob/lull/blob/main/examples/math_util.lull" target="_blank" rel="noopener"><code>examples/math_util.lull</code></a> — small importable module with public functions.</li>
+          <li><a href="https://github.com/BayNoob/lull/blob/main/examples/bench.lull" target="_blank" rel="noopener"><code>examples/bench.lull</code></a> — micro-benchmark comparing normal variables with <code>temp</code> variables.</li>
+          <li><a href="https://github.com/BayNoob/lull/tree/main/editors/vscode-lull" target="_blank" rel="noopener"><code>editors/vscode-lull</code></a> — VS Code extension with syntax highlighting for interpolation, autocomplete, hover, diagnostics, quick fixes, snippets, and a Run command.</li>
+        </ul>
+      </section>
+
+      <section id="roadmap">
+        <h2>Status &amp; roadmap</h2>
+        <p>The v0.1 scope is complete: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
+        <p>Planned for later versions (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
+        <ul>
+          <li>Cranelift JIT / native binary compilation</li>
+          <li>Typed, unboxed fast opcode dispatch (<code>ADD_NUM</code>, …)</li>
+          <li>Dynamic Rust <code>cdylib</code> plugin loader</li>
+          <li>Class inheritance (<code>class(Parent)</code>)</li>
+          <li>Full LSP integration and <code>fs</code> / <code>json</code> / <code>http</code> standard library</li>
+        </ul>
+        <p>Not yet available: file, JSON, or network standard-library modules; inheritance; and JIT/native compilation. Until then, file and network access belongs in a Rust <code>Host</code> implementation.</p>
+      </section>
+
+      <footer class="site-footer">
+        <img src="assets/lull-icon.svg" width="26" height="26" alt="">
+        <span>lull — Quiet syntax. Zero noise.</span>
+        <span class="dot">·</span>
+        <a href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
+        <span class="dot">·</span>
+        <a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">Spec</a>
+      </footer>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

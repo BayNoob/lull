@@ -1,17 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <defs>
-    <linearGradient id="bg" x1="8" y1="8" x2="248" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4338CA"/>
-      <stop offset="1" stop-color="#1E1B4B"/>
-    </linearGradient>
-    <mask id="moon">
-      <rect x="0" y="0" width="256" height="256" fill="#000"/>
-      <circle cx="116" cy="128" r="62" fill="#fff"/>
-      <circle cx="128" cy="118" r="46" fill="#000"/>
-    </mask>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
-  <rect x="0" y="0" width="256" height="256" fill="#FDE68A" mask="url(#moon)"/>
-  <path d="M188 58 L193.5 70.5 L206 76 L193.5 81.5 L188 94 L182.5 81.5 L170 76 L182.5 70.5 Z" fill="#FDE68A"/>
-  <circle cx="208" cy="112" r="4" fill="#A5B4FC"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="lull logo">
+  <title>lull</title>
+  <rect x="10" y="10" width="236" height="236" rx="56" fill="#4F46E5"/>
+  <mask id="moon">
+    <rect width="256" height="256" fill="#000"/>
+    <circle cx="104" cy="128" r="64" fill="#fff"/>
+    <circle cx="126" cy="114" r="50" fill="#000"/>
+  </mask>
+  <rect width="256" height="256" fill="#FBBF24" mask="url(#moon)"/>
+  <rect x="176" y="148" width="46" height="16" rx="8" fill="#99F6E4"/>
 </svg>
