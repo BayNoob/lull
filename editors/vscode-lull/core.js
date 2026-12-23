@@ -94,6 +94,7 @@ const MEMBER_GROUPS = {
     members: [
       { label: 'left', kind: 'method', detail: 'temp.left(x) -> Table', documentation: 'Returns remaining quota as `[read = r, write = w]`.' },
       { label: 'set', kind: 'method', detail: 'temp.set(x, r, w) -> nil', documentation: 'Resets the quota from scratch.' },
+      { label: 'reset', kind: 'method', detail: 'temp.reset(x, r, w) -> nil', documentation: 'Alias of `temp.set`: resets the quota from scratch.' },
       { label: 'add', kind: 'method', detail: 'temp.add(x, dr, dw) -> nil', documentation: 'Adds/subtracts quota (lower bound 0).' },
       { label: 'lock', kind: 'method', detail: 'temp.lock(x) -> nil', documentation: 'Sets remaining quota to (0, 0).' },
     ],
@@ -126,6 +127,8 @@ const COMMON_METHODS = [
 const ERROR_MEMBERS = [
   { label: 'kind', kind: 'property', detail: 'String error kind', documentation: 'For example: `String`, `TypeError`, `TempExpiredError`.' },
   { label: 'message', kind: 'property', detail: 'String error message', documentation: 'Error description.' },
+  { label: 'line', kind: 'property', detail: 'Number source line', documentation: '1-based line where the error was raised.' },
+  { label: 'file', kind: 'property', detail: 'String source file', documentation: 'Source file where the error was raised.' },
 ];
 
 function addSymbol(map, entry) {
@@ -154,12 +157,33 @@ function splitParams(raw) {
 }
 
 /** Collects variable, function, parameter, loop, and catch names from the document. */
+function scanClassNames(text) {
+  const names = [];
+  const add = (name) => {
+    if (name && !names.includes(name)) names.push(name);
+  };
+  let m;
+  const classRe = /\b(?:var|val)\s+([A-Za-z_]\w*)\s*=\s*class\b/g;
+  while ((m = classRe.exec(text)) !== null) add(m[1]);
+  const bareRe = /\bclass\s+([A-Za-z_]\w*)\b/g;
+  while ((m = bareRe.exec(text)) !== null) add(m[1]);
+  return names;
+}
+
 function scanSymbols(text) {
   const map = new Map();
   let m;
 
+  // User-defined classes (`val Fighter = class { ... }`) are type names.
+  const classRe = /\b(?:public|private|global|local)?\s*(?:var|val)\s+([A-Za-z_]\w*)\s*=\s*class\b/g;
+  while ((m = classRe.exec(text)) !== null) {
+    addSymbol(map, { label: m[1], kind: 'class', detail: `class ${m[1]}` });
+  }
+
   const declRe = /\b(?:public|private|global|local)?\s*(var|val)\s+([A-Za-z_]\w*)/g;
   while ((m = declRe.exec(text)) !== null) {
+    const after = text.slice(declRe.lastIndex, declRe.lastIndex + 32);
+    if (/^\s*=\s*class\b/.test(after)) continue;
     addSymbol(map, { label: m[2], kind: 'variable', detail: `${m[1]} variable` });
   }
 
@@ -342,10 +366,92 @@ function getHover(word, lineBeforeWord, documentText) {
   return all.find((e) => e.label === word);
 }
 
+/** Built-in type names plus class names declared in the document. */
+function getTypeNames(documentText) {
+  const names = TYPES.map((t) => t.label);
+  for (const name of scanClassNames(documentText || '')) {
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Parses `lull --check` error output of the form `Kind: message (line:col)`.
+ * Returns `[{ kind, message, line, col }]` with 1-based positions.
+ */
+function parseCheckOutput(output) {
+  const text = String(output || '');
+  const out = [];
+  const re = /^([A-Za-z]+Error): (.*?)(?: \((\d+):(\d+)\))?\s*$/;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = re.exec(line);
+    if (!m) continue;
+    out.push({
+      kind: m[1],
+      message: m[2],
+      line: m[3] ? Number(m[3]) : 1,
+      col: m[4] ? Number(m[4]) : 1,
+    });
+  }
+  return out;
+}
+
+/**
+ * Builds lightweight quick fixes for a diagnostic on one line of text.
+ * Returns `[{ title, startChar, endChar, newText }]`.
+ */
+function buildQuickFixes(lineText, message, typeNames) {
+  const text = String(lineText || '');
+  const msg = String(message || '');
+  const fixes = [];
+
+  if (/drop '==' after 'case'|case\s*==/.test(msg)) {
+    const m = /\bcase\s*==\s*/.exec(text);
+    if (m) {
+      fixes.push({
+        title: "Replace 'case ==' with 'case'",
+        startChar: m.index,
+        endChar: m.index + m[0].length,
+        newText: 'case ',
+      });
+    }
+  }
+
+  const um = /unknown type\s*[:'"]?\s*([A-Za-z_]\w*)/i.exec(msg);
+  if (um) {
+    const name = um[1];
+    const m = new RegExp(':\\s*' + name + '\\b').exec(text);
+    if (m) {
+      for (const type of typeNames || []) {
+        if (type === name) continue;
+        fixes.push({
+          title: `Change type to ${type}`,
+          startChar: m.index,
+          endChar: m.index + m[0].length,
+          newText: ': ' + type,
+        });
+      }
+      fixes.push({
+        title: `Remove type annotation '${name}'`,
+        startChar: m.index,
+        endChar: m.index + m[0].length,
+        newText: '',
+      });
+    }
+  }
+
+  return fixes;
+}
+
 module.exports = {
   getCompletions,
   getHover,
   scanSymbols,
+  getTypeNames,
+  parseCheckOutput,
+  buildQuickFixes,
   MEMBER_GROUPS,
   allNamedEntries,
 };

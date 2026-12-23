@@ -152,6 +152,7 @@ fn shape(e: &Expr) -> String {
             let name = match op {
                 TempOpKind::Left => "left",
                 TempOpKind::Set => "set",
+                TempOpKind::Reset => "reset",
                 TempOpKind::Add => "add",
                 TempOpKind::Lock => "lock",
             };
@@ -198,7 +199,7 @@ fn strip_expr(e: &Expr) -> Expr {
             body,
         } => ExprKind::Function {
             params: strip_params(params),
-            return_type: *return_type,
+            return_type: return_type.clone(),
             body: strip_block(body),
         },
         ExprKind::Class(members) => ExprKind::Class(
@@ -215,7 +216,7 @@ fn strip_expr(e: &Expr) -> Expr {
                         visibility: *visibility,
                         mutability: *mutability,
                         name: name.clone(),
-                        ty: *ty,
+                        ty: ty.clone(),
                         init: strip_expr(init),
                     },
                     ClassMember::Method {
@@ -228,7 +229,7 @@ fn strip_expr(e: &Expr) -> Expr {
                         visibility: *visibility,
                         name: name.clone(),
                         params: strip_params(params),
-                        return_type: *return_type,
+                        return_type: return_type.clone(),
                         body: strip_block(body),
                     },
                 })
@@ -277,7 +278,7 @@ fn strip_params(params: &[Param]) -> Vec<Param> {
         .iter()
         .map(|p| Param {
             name: p.name.clone(),
-            ty: p.ty,
+            ty: p.ty.clone(),
             default: p.default.as_ref().map(strip_expr),
         })
         .collect()
@@ -301,14 +302,14 @@ fn strip_stmt(s: &Stmt) -> Stmt {
             mutability: *mutability,
             temp: *temp,
             name: name.clone(),
-            ty: *ty,
+            ty: ty.clone(),
             init: init.as_ref().map(strip_expr),
         },
         StmtKind::Function(d) => StmtKind::Function(FnDecl {
             visibility: d.visibility,
             name: d.name.clone(),
             params: strip_params(&d.params),
-            return_type: d.return_type,
+            return_type: d.return_type.clone(),
             body: strip_block(&d.body),
         }),
         StmtKind::Expr(e) => StmtKind::Expr(strip_expr(e)),
@@ -357,7 +358,7 @@ fn strip_stmt(s: &Stmt) -> Stmt {
             body,
         } => StmtKind::ForC {
             var: var.clone(),
-            ty: *ty,
+            ty: ty.clone(),
             init: strip_expr(init),
             cond: strip_expr(cond),
             step: Box::new(strip_stmt(step)),
@@ -404,10 +405,12 @@ fn strip_stmt(s: &Stmt) -> Stmt {
         StmtKind::Try {
             body,
             catch_name,
+            catch_kind,
             catch_body,
         } => StmtKind::Try {
             body: strip_block(body),
             catch_name: catch_name.clone(),
+            catch_kind: catch_kind.clone(),
             catch_body: strip_block(catch_body),
         },
         StmtKind::Block(b) => StmtKind::Block(strip_block(b)),
@@ -483,7 +486,7 @@ fn then_do_optional_produce_identical_ast() {
             },
         ) => {
             assert_eq!(v1, v2);
-            assert_eq!(*t1, Some(TypeTag::Number));
+            assert_eq!(*t1, Some(TypeRef::Builtin(TypeTag::Number)));
             assert_eq!(*t2, None);
             assert_eq!(shape(i1), shape(i2));
             assert_eq!(shape(c1), shape(c2));
@@ -733,7 +736,7 @@ fn for_c_forms() {
     let s = first_stmt("for i: Number = 0, i < 10, i-- { }");
     match &s.kind {
         StmtKind::ForC { ty, step, .. } => {
-            assert_eq!(*ty, Some(TypeTag::Number));
+            assert_eq!(*ty, Some(TypeRef::Builtin(TypeTag::Number)));
             match &step.kind {
                 StmtKind::Update { inc, .. } => assert!(!*inc),
                 other => panic!("expected Update: {:?}", other),
@@ -991,7 +994,7 @@ fn break_continue_trailing_statement_same_line_error() {
 // temp declarations and temp.* forms
 // ----------------------------------------------------------------------
 
-fn var_decl_fields(src: &str) -> (Visibility, Mutability, Option<TempQuota>, String, Option<TypeTag>) {
+fn var_decl_fields(src: &str) -> (Visibility, Mutability, Option<TempQuota>, String, Option<TypeRef>) {
     match first_stmt(src).kind {
         StmtKind::VarDecl {
             visibility,
@@ -1016,14 +1019,14 @@ fn temp_declarations_four_forms() {
     assert_eq!(mutab, Mutability::Var);
     assert_eq!(temp, Some(TempQuota { read: Some(4), write: Some(8) }));
     assert_eq!(name, "key");
-    assert_eq!(ty, Some(TypeTag::String));
+    assert_eq!(ty, Some(TypeRef::Builtin(TypeTag::String)));
 
     let (vis, mutab, temp, name, ty) = var_decl_fields(r#"temp(2, 0) val token: String = "ONCE""#);
     assert_eq!(vis, Visibility::Local);
     assert_eq!(mutab, Mutability::Val);
     assert_eq!(temp, Some(TempQuota { read: Some(2), write: Some(0) }));
     assert_eq!(name, "token");
-    assert_eq!(ty, Some(TypeTag::String));
+    assert_eq!(ty, Some(TypeRef::Builtin(TypeTag::String)));
 
     let (_, mutab, temp, name, _) = var_decl_fields("temp(3, _) var counter: Number = 0");
     assert_eq!(mutab, Mutability::Var);
@@ -1147,12 +1150,12 @@ fn named_function_typed_defaults_and_return() {
             assert_eq!(decl.name, "f");
             assert_eq!(decl.params.len(), 2);
             assert_eq!(decl.params[0].name, "a");
-            assert_eq!(decl.params[0].ty, Some(TypeTag::Number));
+            assert_eq!(decl.params[0].ty, Some(TypeRef::Builtin(TypeTag::Number)));
             assert!(decl.params[0].default.is_none());
             assert_eq!(decl.params[1].name, "b");
-            assert_eq!(decl.params[1].ty, Some(TypeTag::Number));
+            assert_eq!(decl.params[1].ty, Some(TypeRef::Builtin(TypeTag::Number)));
             assert_eq!(shape(decl.params[1].default.as_ref().unwrap()), "0");
-            assert_eq!(decl.return_type, Some(TypeTag::Number));
+            assert_eq!(decl.return_type, Some(TypeRef::Builtin(TypeTag::Number)));
             assert_eq!(decl.body.len(), 1);
             assert!(matches!(decl.body[0].kind, StmtKind::Return(Some(_))));
         }
@@ -1292,7 +1295,7 @@ fn class_player_members() {
                             assert_eq!(*visibility, Visibility::Public);
                             assert_eq!(*mutability, Mutability::Var);
                             assert_eq!(name, "name");
-                            assert_eq!(*ty, Some(TypeTag::String));
+                            assert_eq!(*ty, Some(TypeRef::Builtin(TypeTag::String)));
                             assert_eq!(shape(init), "\"Anonymous\"");
                         }
                         other => panic!("expected Field: {:?}", other),
@@ -1306,7 +1309,7 @@ fn class_player_members() {
                         } => {
                             assert_eq!(*visibility, Visibility::Private);
                             assert_eq!(name, "health");
-                            assert_eq!(*ty, Some(TypeTag::Number));
+                            assert_eq!(*ty, Some(TypeRef::Builtin(TypeTag::Number)));
                         }
                         other => panic!("expected Field: {:?}", other),
                     }
@@ -1321,7 +1324,7 @@ fn class_player_members() {
                             assert_eq!(*visibility, Visibility::Public);
                             assert_eq!(name, "getHealth");
                             assert!(params.is_empty());
-                            assert_eq!(*return_type, Some(TypeTag::Number));
+                            assert_eq!(*return_type, Some(TypeRef::Builtin(TypeTag::Number)));
                             assert_eq!(body.len(), 1);
                         }
                         other => panic!("expected Method: {:?}", other),
@@ -1356,9 +1359,37 @@ fn class_rejects_field_level_temp() {
 }
 
 #[test]
-fn class_requires_member_visibility() {
-    assert_syntax_err("var C = class { var x = 1 }");
-    assert_syntax_err("var C = class { function f() {} }");
+fn class_members_default_to_private() {
+    // Omitting an explicit visibility makes the member private.
+    let s = first_stmt("var C = class { var x = 1 }");
+    match s.kind {
+        StmtKind::VarDecl { init: Some(init), .. } => match init.kind {
+            ExprKind::Class(members) => match &members[0] {
+                ClassMember::Field { visibility, mutability, name, .. } => {
+                    assert_eq!(*visibility, Visibility::Private);
+                    assert_eq!(*mutability, Mutability::Var);
+                    assert_eq!(name, "x");
+                }
+                other => panic!("expected Field: {:?}", other),
+            },
+            other => panic!("expected Class: {:?}", other),
+        },
+        other => panic!("expected VarDecl: {:?}", other),
+    }
+    let s = first_stmt("var C = class { function f() {} }");
+    match s.kind {
+        StmtKind::VarDecl { init: Some(init), .. } => match init.kind {
+            ExprKind::Class(members) => match &members[0] {
+                ClassMember::Method { visibility, name, .. } => {
+                    assert_eq!(*visibility, Visibility::Private);
+                    assert_eq!(name, "f");
+                }
+                other => panic!("expected Method: {:?}", other),
+            },
+            other => panic!("expected Class: {:?}", other),
+        },
+        other => panic!("expected VarDecl: {:?}", other),
+    }
     assert_syntax_err("var C = class { 1 }");
     // A field initializer is required.
     assert_syntax_err("var C = class { public var x }");
@@ -1391,10 +1422,12 @@ fn try_catch_requires_name() {
         StmtKind::Try {
             body,
             catch_name,
+            catch_kind,
             catch_body,
         } => {
             assert_eq!(body.len(), 1);
             assert_eq!(catch_name, "err");
+            assert_eq!(catch_kind, None);
             assert_eq!(catch_body.len(), 1);
         }
         other => panic!("expected Try: {:?}", other),
@@ -1438,15 +1471,15 @@ fn var_val_declaration_rules() {
     assert_syntax_err("var x = 1, y = 2");
     assert_syntax_err("var x, y = 1");
     assert_syntax_err("val x = 1, 5");
-    // unknown type
-    let e = assert_syntax_err("var x: Bogus = 1");
-    assert!(e.message.contains("Bogus"), "message: {}", e.message);
+    // Any identifier is accepted as a type name (user-defined classes are checked at runtime).
+    let (_, _, _, _, ty) = var_decl_fields("var x: Bogus = 1");
+    assert_eq!(ty, Some(TypeRef::Named("Bogus".to_string())));
     // valid forms
     let (vis, mutab, temp, name, ty) = var_decl_fields(r#"var x: String = "z""#);
-    assert_eq!((vis, mutab, temp, name, ty), (Visibility::Local, Mutability::Var, None, "x".into(), Some(TypeTag::String)));
+    assert_eq!((vis, mutab, temp, name, ty), (Visibility::Local, Mutability::Var, None, "x".into(), Some(TypeRef::Builtin(TypeTag::String))));
     let (_, mutab, _, _, ty) = var_decl_fields("val y: Number = 0");
     assert_eq!(mutab, Mutability::Val);
-    assert_eq!(ty, Some(TypeTag::Number));
+    assert_eq!(ty, Some(TypeRef::Builtin(TypeTag::Number)));
     let (_, _, _, _, ty) = var_decl_fields("var plain = 42");
     assert_eq!(ty, None);
     // All types
@@ -1465,7 +1498,7 @@ fn var_val_declaration_rules() {
     ] {
         let src = format!("var x: {} = nil", name);
         let (_, _, _, _, ty) = var_decl_fields(&src);
-        assert_eq!(ty, Some(tag), "type: {}", name);
+        assert_eq!(ty, Some(TypeRef::Builtin(tag)), "type: {}", name);
     }
 }
 
@@ -1683,7 +1716,7 @@ fn examples_parse() {
         StmtKind::Function(d) => {
             assert_eq!(d.visibility, Visibility::Public);
             assert_eq!(d.name, "add");
-            assert_eq!(d.return_type, Some(TypeTag::Number));
+            assert_eq!(d.return_type, Some(TypeRef::Builtin(TypeTag::Number)));
         }
         other => panic!("expected Function: {:?}", other),
     }

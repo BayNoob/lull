@@ -1,16 +1,18 @@
 {
   "name": "lull",
   "displayName": "lull",
-  "description": "Syntax highlighting, autocomplete, hover docs, snippets, and a color theme for the lull (.lull) language.",
-  "version": "0.2.0",
+  "description": "Syntax highlighting, autocomplete, hover docs, snippets, diagnostics, quick fixes, Run command, and a color theme for the lull (.lull) language.",
+  "version": "0.3.0",
   "publisher": "lull-lang",
   "license": "MIT",
+  "icon": "./icons/lull-icon.png",
   "engines": {
     "vscode": "^1.70.0"
   },
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:lull"
+    "onLanguage:lull",
+    "onCommand:lull.runFile"
   ],
   "scripts": {
     "test": "node test/core.test.js"
@@ -18,7 +20,8 @@
   "categories": [
     "Programming Languages",
     "Themes",
-    "Snippets"
+    "Snippets",
+    "Linters"
   ],
   "keywords": [
     "lull",
@@ -35,7 +38,11 @@
         "extensions": [
           ".lull"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/lull-icon.svg",
+          "dark": "./icons/lull-icon.svg"
+        }
       }
     ],
     "grammars": [
@@ -57,6 +64,39 @@
         "uiTheme": "vs-dark",
         "path": "./themes/lull-dark-color-theme.json"
       }
-    ]
+    ],
+    "commands": [
+      {
+        "command": "lull.runFile",
+        "title": "Run lull File",
+        "category": "lull",
+        "icon": "$(play)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "lull.runFile",
+          "when": "editorLangId == lull"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "lull.runFile",
+        "key": "ctrl+alt+r",
+        "when": "editorTextFocus && editorLangId == lull"
+      }
+    ],
+    "configuration": {
+      "title": "lull",
+      "properties": {
+        "lull.executablePath": {
+          "type": "string",
+          "default": "lull",
+          "description": "Path to the lull executable used for diagnostics (lull --check) and the Run lull File command."
+        }
+      }
+    }
   }
 }

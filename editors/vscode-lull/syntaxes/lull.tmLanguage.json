@@ -10,6 +10,7 @@
     { "include": "#temp-helpers" },
     { "include": "#keywords" },
     { "include": "#types" },
+    { "include": "#typed-annotations" },
     { "include": "#constants" },
     { "include": "#builtins" },
     { "include": "#self" },
@@ -99,7 +100,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.temp.lull",
-          "match": "\\btemp\\.(?:left|set|add|lock)\\b"
+          "match": "\\btemp\\.(?:left|set|reset|add|lock)\\b"
         }
       ]
     },
@@ -120,6 +121,14 @@
         {
           "name": "variable.language.self.lull",
           "match": "\\bself\\b"
+        }
+      ]
+    },
+    "typed-annotations": {
+      "patterns": [
+        {
+          "name": "support.type.annotation.lull",
+          "match": "(?<=:\\s*)[A-Z][A-Za-z0-9_]*\\b"
         }
       ]
     },

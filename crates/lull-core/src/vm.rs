@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use crate::ast::{BinOp, TypeTag};
+use crate::ast::{BinOp, TypeRef, TypeTag};
 use crate::bytecode::*;
 use crate::error::{ErrorKind, LullError};
 use crate::fxhash::FxHashMap;
@@ -158,7 +158,7 @@ enum MemberSlot {
         index: usize,
         is_public: bool,
         is_val: bool,
-        type_tag: Option<TypeTag>,
+        type_tag: Option<TypeRef>,
     },
     Method {
         closure: Rc<Closure>,
@@ -1034,6 +1034,16 @@ impl Vm {
             Value::from_str(err.kind.as_str()),
         );
         let _ = table.set(Value::from_str("message"), Value::from_string(err.message));
+        let line_value = match err.line {
+            Some(line) => Value::Number(line as f64),
+            None => Value::Nil,
+        };
+        let _ = table.set(Value::from_str("line"), line_value);
+        let file_value = match &err.file {
+            Some(file) => Value::from_string(file.clone()),
+            None => Value::Nil,
+        };
+        let _ = table.set(Value::from_str("file"), file_value);
         self.stack.push(Value::Table(Rc::new(RefCell::new(table))));
         self.frames[h.frame_idx].ip = h.handler_ip;
         Ok(())
@@ -1102,7 +1112,12 @@ impl Vm {
                     let (line, col) = frame
                         .map(|f| f.proto.chunk.line_at(ip))
                         .unwrap_or((0, 0));
+                    let source_name = frame.map(|f| f.proto.source_name.clone());
                     let e = e.with_pos(line, col);
+                    let e = match source_name {
+                        Some(src) if !src.is_empty() => e.with_file(&src),
+                        _ => e,
+                    };
                     if let Err(e) = self.handle_error(e) {
                         self.cleanup_after_abort();
                         return Err(e);
@@ -1238,8 +1253,8 @@ impl Vm {
                                 "cannot assign to a constant (val) global variable",
                             ));
                         }
-                        if let Some(tag) = g.type_tag {
-                            check_type(tag, &value)?;
+                        if let Some(tag) = g.type_tag.clone() {
+                            check_type_ref(&tag, &value)?;
                         }
                         g.value = value;
                         drop(e);
@@ -1254,7 +1269,7 @@ impl Vm {
                     return Err(self.rt(format!("undefined: {}", name_arc)));
                 };
                 let is_val = e.slots[slot].is_val;
-                let type_tag = e.slots[slot].type_tag;
+                let type_tag = e.slots[slot].type_tag.clone();
                 let is_temp = e.slots[slot].is_temp;
                 if is_val {
                     return Err(LullError::new(
@@ -1262,8 +1277,8 @@ impl Vm {
                         "cannot assign to a constant (val) global variable",
                     ));
                 }
-                if let Some(tag) = type_tag {
-                    check_type(tag, &value)?;
+                if let Some(tag) = type_tag.as_ref() {
+                    check_type_ref(tag, &value)?;
                 }
                 if is_temp {
                     if let Some(t) = e.global_temps.get(name).copied() {
@@ -1316,7 +1331,7 @@ impl Vm {
                     e.slots.push(GlobalSlot {
                         value,
                         is_val: info.is_val,
-                        type_tag: info.type_tag,
+                        type_tag: info.type_tag.clone(),
                         is_temp: info.is_temp,
                     });
                     e.globals.insert(gname.clone(), slot);
@@ -1763,8 +1778,8 @@ impl Vm {
                                         "cannot assign to a constant (val) field",
                                     ));
                                 }
-                                if let Some(tag) = type_tag {
-                                    check_type(tag, &value)?;
+                                if let Some(tag) = type_tag.as_ref() {
+                                    check_type_ref(tag, &value)?;
                                 }
                                 inst.fields.borrow_mut()[index] = value;
                                 self.stack.pop();
@@ -1815,9 +1830,9 @@ impl Vm {
                             "cannot assign to a constant (val) field",
                         ));
                     }
-                    if let Some(tag) = type_tag {
+                    if let Some(tag) = type_tag.as_ref() {
                         let value_ref = self.stack.last().ok_or_else(|| self.rt("stack is empty (internal error)"))?;
-                        check_type(tag, value_ref)?;
+                        check_type_ref(tag, value_ref)?;
                     }
                     let value = self.pop()?;
                     let inst = match self.stack.get(idx).map(|v| v.view()) {
@@ -2260,8 +2275,8 @@ impl Vm {
                         "cannot assign to a constant (val) variable",
                     ));
                 }
-                if let Some(tag) = desc.type_tag {
-                    check_type(tag, &value)?;
+                if let Some(tag) = desc.type_tag.as_ref() {
+                    check_type_ref(tag, &value)?;
                 }
                 *cell.borrow_mut() = value;
             }
@@ -2291,7 +2306,7 @@ impl Vm {
                         name: fd.name.clone(),
                         is_public: fd.is_public,
                         is_val: fd.is_val,
-                        type_tag: fd.type_tag,
+                        type_tag: fd.type_tag.clone(),
                         init: cl,
                     });
                 }
@@ -2580,6 +2595,15 @@ impl Vm {
             OpCode::CheckType(tag) => {
                 let v = self.peek()?;
                 check_type(tag, v)?;
+            }
+            OpCode::CheckTypeNamed(cidx) => {
+                let name = self.const_arc(cidx)?;
+                let v = self.peek()?;
+                check_named_type(&name, v)?;
+            }
+            OpCode::Throw => {
+                let v = self.pop()?;
+                return Err(error_from_caught_value(&v));
             }
             OpCode::ThrowVal => {
                 return Err(LullError::new(
@@ -3063,8 +3087,8 @@ impl Vm {
                         "cannot assign to a constant (val) field",
                     ));
                 }
-                if let Some(tag) = type_tag {
-                    check_type(tag, &value)?;
+                if let Some(tag) = type_tag.as_ref() {
+                    check_type_ref(tag, &value)?;
                 }
                 inst.fields.borrow_mut()[index] = value;
                 Ok(())
@@ -3213,7 +3237,7 @@ fn resolve_member_cached(
             index: fi,
             is_public: fd.is_public,
             is_val: fd.is_val,
-            type_tag: fd.type_tag,
+            type_tag: fd.type_tag.clone(),
         }
     } else if let Some(md) = class.methods.get(&**name) {
         MemberSlot::Method {
@@ -3299,6 +3323,74 @@ fn check_type(tag: TypeTag, value: &Value) -> Result<(), LullError> {
             value.type_name()
         ),
     ))
+}
+
+/// Type check for a source annotation: built-in tag or a user-defined class name.
+fn check_type_ref(tag: &TypeRef, value: &Value) -> Result<(), LullError> {
+    match tag {
+        TypeRef::Builtin(t) => check_type(*t, value),
+        TypeRef::Named(name) => check_named_type(name, value),
+    }
+}
+
+/// A named annotation accepts instances whose runtime class name matches.
+fn check_named_type(name: &str, value: &Value) -> Result<(), LullError> {
+    if let View::Instance(inst) = value.view() {
+        if inst.class.name.as_ref() == name {
+            return Ok(());
+        }
+        return Err(LullError::new(
+            ErrorKind::TypeError,
+            format!(
+                "type mismatch: expected {}, found: {}",
+                name, inst.class.name
+            ),
+        ));
+    }
+    Err(LullError::new(
+        ErrorKind::TypeError,
+        format!(
+            "type mismatch: expected {}, found: {}",
+            name,
+            value.type_name()
+        ),
+    ))
+}
+
+/// Rebuilds a `LullError` from a caught error table (`throw` rethrow path).
+fn error_from_caught_value(v: &Value) -> LullError {
+    let View::Table(t) = v.view() else {
+        return LullError::new(
+            ErrorKind::RuntimeError,
+            format!("throw expects an error table, found: {}", v.type_name()),
+        );
+    };
+    let t = t.borrow();
+    let kind_name = match t.get_str("kind").view() {
+        View::String(s) => s.as_str().to_string(),
+        _ => String::new(),
+    };
+    let kind = if kind_name.is_empty() {
+        ErrorKind::RuntimeError
+    } else {
+        ErrorKind::from_name(&kind_name)
+    };
+    let message = match t.get_str("message").view() {
+        View::String(s) => s.as_str().to_string(),
+        _ => String::new(),
+    };
+    let mut e = LullError::new(kind, message);
+    if let View::Number(n) = t.get_str("line").view() {
+        if n.is_finite() && n >= 0.0 {
+            e.line = Some(n as u32);
+        }
+    }
+    if let View::String(s) = t.get_str("file").view() {
+        if !s.is_empty() {
+            e.file = Some(s.as_str().to_string());
+        }
+    }
+    e
 }
 
 fn quota_value(q: Option<u32>) -> Value {

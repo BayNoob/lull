@@ -46,7 +46,7 @@ function find(entries, label) {
   assert.deepStrictEqual(task, ['spawn', 'thread', 'channel']);
 
   const temp = labels(core.getCompletions('temp.', ''));
-  assert.deepStrictEqual(temp, ['left', 'set', 'add', 'lock']);
+  assert.deepStrictEqual(temp, ['left', 'set', 'reset', 'add', 'lock']);
 }
 
 // Common methods after a dot
@@ -102,11 +102,67 @@ function find(entries, label) {
   assert(labels(core.getCompletions('self.', '')).includes('len'));
 }
 
-// kind/message on a catch variable
+// kind/message/line/file on a catch variable
 {
   const doc = 'try { error("x") } catch err { print(err.kind) }';
   const members = labels(core.getCompletions('err.', doc));
-  assert.deepStrictEqual(members, ['kind', 'message']);
+  assert.deepStrictEqual(members, ['kind', 'message', 'line', 'file']);
+}
+
+// User-defined classes are suggested and usable as type names
+{
+  const doc = [
+    'val Fighter = class {',
+    '    public var hp: Number = 10',
+    '    public function hit() { self.hp = self.hp - 1 }',
+    '}',
+    'function attack(x: Fighter) { return x.hp }',
+  ].join('\n');
+  const list = core.getCompletions('Fi', doc);
+  const cls = find(list, 'Fighter');
+  assert(cls, 'missing class symbol');
+  assert.strictEqual(cls.kind, 'class');
+  assert.strictEqual(list.filter((e) => e.label === 'Fighter').length, 1, 'class must not also be a variable');
+  assert.strictEqual(find(list, 'hp').kind, 'variable');
+  const types = core.getTypeNames(doc);
+  assert(types.includes('Fighter') && types.includes('Number'));
+}
+
+// --check output parsing
+{
+  const parsed = core.parseCheckOutput('OK file.lull\n');
+  assert.deepStrictEqual(parsed, []);
+  const out = "SyntaxError: drop '==' after 'case' in a condition-mode switch (write 'case expr') (4:12)\n";
+  const errors = core.parseCheckOutput(out);
+  assert.strictEqual(errors.length, 1);
+  assert.strictEqual(errors[0].kind, 'SyntaxError');
+  assert.strictEqual(errors[0].line, 4);
+  assert.strictEqual(errors[0].col, 12);
+  assert(errors[0].message.includes("drop '==' after 'case'"));
+  const multi = core.parseCheckOutput('RuntimeError: boom (2:3)\r\nTypeError: bad (7:1)\r\n');
+  assert.strictEqual(multi.length, 2);
+  assert.strictEqual(multi[1].kind, 'TypeError');
+  assert.strictEqual(multi[1].line, 7);
+}
+
+// Quick fixes
+{
+  const line = '    case == x {';
+  const fixes = core.buildQuickFixes(line, "drop '==' after 'case' in a condition-mode switch (write 'case expr')", []);
+  assert.strictEqual(fixes.length, 1);
+  assert.strictEqual(fixes[0].title, "Replace 'case ==' with 'case'");
+  assert.strictEqual(fixes[0].newText, 'case ');
+  assert.strictEqual(line.slice(0, fixes[0].startChar) + fixes[0].newText + line.slice(fixes[0].endChar), '    case x {');
+
+  const typedLine = 'function f(x: Bogus) {}';
+  const unknown = core.buildQuickFixes(typedLine, "Unknown type 'Bogus'", ['Number', 'String', 'Fighter']);
+  assert(unknown.some((f) => f.title === 'Change type to Fighter' && f.newText === ': Fighter'));
+  assert(unknown.some((f) => f.title === "Remove type annotation 'Bogus'" && f.newText === ''));
+  const removed = typedLine.slice(0, unknown.find((f) => f.newText === '').startChar)
+    + unknown.find((f) => f.newText === '').newText
+    + typedLine.slice(unknown.find((f) => f.newText === '').endChar);
+  assert.strictEqual(removed, 'function f(x) {}');
+  assert.deepStrictEqual(core.buildQuickFixes('var x = 1', 'some other error', ['Number']), []);
 }
 
 // Hover info

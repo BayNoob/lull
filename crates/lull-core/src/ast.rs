@@ -61,6 +61,40 @@ impl TypeTag {
     }
 }
 
+/// Type annotation written in source: a built-in type or a user-defined class name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TypeRef {
+    Builtin(TypeTag),
+    Named(String),
+}
+
+impl TypeRef {
+    /// Resolves a type name as written in source. Built-in names map to
+    /// `Builtin`; any other identifier is kept as a user-defined class name.
+    pub fn from_name(name: &str) -> TypeRef {
+        match TypeTag::from_name(name) {
+            Some(tag) => TypeRef::Builtin(tag),
+            None => TypeRef::Named(name.to_string()),
+        }
+    }
+
+    /// Returns the built-in tag when this is a built-in type.
+    pub fn builtin(&self) -> Option<TypeTag> {
+        match self {
+            TypeRef::Builtin(tag) => Some(*tag),
+            TypeRef::Named(_) => None,
+        }
+    }
+
+    /// Display name of the type (for diagnostics/disassembly).
+    pub fn display_name(&self) -> String {
+        match self {
+            TypeRef::Builtin(tag) => tag.as_str().to_string(),
+            TypeRef::Named(name) => name.clone(),
+        }
+    }
+}
+
 /// Visibility marker. At file/function scope `local`≡`private`,
 /// `global`≡`public`; inside a class body only `public`/`private` are allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -148,6 +182,8 @@ pub enum RelOp {
 pub enum TempOpKind {
     Left,
     Set,
+    /// `temp.reset(x, r, w)`: alias for `temp.set`.
+    Reset,
     Add,
     Lock,
 }
@@ -189,7 +225,7 @@ pub enum ExprKind {
     /// Anonymous function (`function(...) {...}`) or `{}` (zero-parameter closure).
     Function {
         params: Vec<Param>,
-        return_type: Option<TypeTag>,
+        return_type: Option<TypeRef>,
         body: Block,
     },
     Class(Vec<ClassMember>),
@@ -233,7 +269,7 @@ pub enum TableEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     pub name: String,
-    pub ty: Option<TypeTag>,
+    pub ty: Option<TypeRef>,
     pub default: Option<Expr>,
 }
 
@@ -244,14 +280,14 @@ pub enum ClassMember {
         visibility: Visibility,
         mutability: Mutability,
         name: String,
-        ty: Option<TypeTag>,
+        ty: Option<TypeRef>,
         init: Expr,
     },
     Method {
         visibility: Visibility,
         name: String,
         params: Vec<Param>,
-        return_type: Option<TypeTag>,
+        return_type: Option<TypeRef>,
         body: Block,
     },
 }
@@ -262,7 +298,7 @@ pub struct FnDecl {
     pub visibility: Visibility,
     pub name: String,
     pub params: Vec<Param>,
-    pub return_type: Option<TypeTag>,
+    pub return_type: Option<TypeRef>,
     pub body: Block,
 }
 
@@ -312,7 +348,7 @@ pub enum StmtKind {
         mutability: Mutability,
         temp: Option<TempQuota>,
         name: String,
-        ty: Option<TypeTag>,
+        ty: Option<TypeRef>,
         init: Option<Expr>,
     },
     Function(FnDecl),
@@ -348,7 +384,7 @@ pub enum StmtKind {
     },
     ForC {
         var: String,
-        ty: Option<TypeTag>,
+        ty: Option<TypeRef>,
         init: Expr,
         cond: Expr,
         step: Box<Stmt>,
@@ -372,6 +408,8 @@ pub enum StmtKind {
     Try {
         body: Block,
         catch_name: String,
+        /// Optional `catch err: Kind` filter matching `err.kind`.
+        catch_kind: Option<String>,
         catch_body: Block,
     },
     Block(Block),

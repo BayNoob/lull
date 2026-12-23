@@ -561,6 +561,7 @@ impl TempChecker {
                 body,
                 catch_name,
                 catch_body,
+                ..
             } => {
                 self.check_block_scoped(body)?;
                 self.push_scope();
@@ -635,6 +636,7 @@ impl TempChecker {
                 let helper = match op {
                     TempOpKind::Left => "left",
                     TempOpKind::Set => "set",
+                    TempOpKind::Reset => "reset",
                     TempOpKind::Add => "add",
                     TempOpKind::Lock => "lock",
                 };

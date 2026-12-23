@@ -273,6 +273,10 @@ fn format_operand(proto: &FunctionProto, chunk: &Chunk, op: &OpCode) -> String {
             format!("{} (#{}) argc={}", n, name, argc)
         }
         OpCode::CheckType(tag) | OpCode::ReturnTyped(tag) => tag.as_str().to_string(),
+        OpCode::CheckTypeNamed(i) => {
+            let name = chunk.string_const(*i).unwrap_or("?");
+            format!("{} (#{})", name, i)
+        }
         OpCode::CheckLocalType { slot, tag } | OpCode::SetLocalChecked { slot, tag } => {
             format!("slot {} : {}", slot, tag.as_str())
         }

@@ -1198,3 +1198,108 @@ return log
         "0=first;1=second;name=lull;0=string zero;7|largerr|RuntimeError"
     );
 }
+
+// ----------------------------------------------------------------------
+// Step 1 polish: `case ==`, typed/chained catch, error metadata
+// ----------------------------------------------------------------------
+
+#[test]
+fn switch_value_mode_accepts_case_eq_spelling() {
+    let src = r#"
+var log = ""
+switch 3 {
+    case == 1 { log += "a" }
+    case == 3 { log += "b" }
+    case 10, == 3 { log += "c" }
+    case 3 { log += "d" }
+}
+return log
+"#;
+    assert_eq!(eval_str(src), "bcd");
+
+    let src = r#"
+var out = ""
+switch 2 {
+    case == 1, == 2, == 3 { out += "hit" }
+    default { out += "miss" }
+}
+return out
+"#;
+    assert_eq!(eval_str(src), "hit");
+
+    // The hint is emitted only in condition-mode switches.
+    let e = run_err("switch { case == 1 { } }");
+    assert_eq!(e.kind, ErrorKind::SyntaxError);
+    assert!(
+        e.message.contains("drop '==' after 'case'"),
+        "message: {}",
+        e.message
+    );
+}
+
+#[test]
+fn typed_catch_matches_kind_and_rethrows_otherwise() {
+    // Matching typed clause runs.
+    let src = r#"
+temp(1, 0) var a = 1
+var x = a
+try {
+    var y = a
+} catch err: TempExpiredError {
+    return "matched:" + err.kind
+} catch other {
+    return "other:" + other.kind
+}
+return "none"
+"#;
+    assert_eq!(eval_str(src), "matched:TempExpiredError");
+
+    // Non-matching typed clause rethrows; an outer try can catch it with metadata intact.
+    let src = r#"try {
+    try {
+        error("boom")
+    } catch err: TempExpiredError {
+        return "wrong"
+    }
+} catch outer {
+    return "outer:" + outer.kind + ":" + outer.message + ":" + toString(outer.line) + ":" + outer.file
+}"#;
+    assert_eq!(eval_str(src), "outer:RuntimeError:boom:3:test.lull");
+
+    // Chained clauses fall through from the first clause to the next matching one.
+    let src = r#"var log = ""
+try {
+    error("boom")
+} catch err: TypeError {
+    log += "type"
+} catch err: RuntimeError {
+    log += "runtime:" + err.message
+} catch err: ValueError {
+    log += "value"
+}
+return log"#;
+    assert_eq!(eval_str(src), "runtime:boom");
+}
+
+#[test]
+fn caught_error_includes_line_and_file() {
+    let src = r#"try { error("x") } catch e { return typeof(e.line) + ":" + toString(e.line) + ":" + e.file }"#;
+    assert_eq!(eval_str(src), "Number:1:test.lull");
+
+    // The full error table still exposes kind and message.
+    let src = r#"try { error("bad thing") } catch e { return e.kind + "|" + e.message + "|" + typeof(e.file) }"#;
+    assert_eq!(eval_str(src), "RuntimeError|bad thing|String");
+
+    // A typed catch that rethrows keeps the original line and file.
+    let src = r#"var line = 0
+try {
+    try {
+        error("deep")
+    } catch e: TypeError {
+    }
+} catch o {
+    line = o.line
+}
+return toString(line)"#;
+    assert_eq!(eval_str(src), "4");
+}

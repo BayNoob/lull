@@ -17,7 +17,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::ast::TypeTag;
+use crate::ast::{TypeRef, TypeTag};
 use crate::bytecode::FunctionProto;
 use crate::error::{ErrorKind, LullError};
 use crate::fxhash::FxHashMap;
@@ -175,7 +175,7 @@ pub struct PairIter {
 pub struct GlobalSlot {
     pub value: Value,
     pub is_val: bool,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
     /// True when the global has `temp` quota tracking (avoids a second map lookup).
     pub is_temp: bool,
 }
@@ -239,7 +239,7 @@ pub struct FieldDef {
     pub name: Arc<str>,
     pub is_public: bool,
     pub is_val: bool,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
     /// Field initializer: a hidden zero-parameter closure with `self` in slot 0.
     pub init: Rc<Closure>,
 }

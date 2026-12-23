@@ -34,6 +34,22 @@ impl ErrorKind {
             ErrorKind::RuntimeError => "RuntimeError",
         }
     }
+
+    /// Parses a `kind` string from a caught error table. Unknown names fall back
+    /// to `RuntimeError`.
+    pub fn from_name(name: &str) -> ErrorKind {
+        match name {
+            "SyntaxError" => ErrorKind::SyntaxError,
+            "TypeError" => ErrorKind::TypeError,
+            "MutabilityError" => ErrorKind::MutabilityError,
+            "TempExpiredError" => ErrorKind::TempExpiredError,
+            "TempError" => ErrorKind::TempError,
+            "AccessError" => ErrorKind::AccessError,
+            "ValueError" => ErrorKind::ValueError,
+            "ImportError" => ErrorKind::ImportError,
+            _ => ErrorKind::RuntimeError,
+        }
+    }
 }
 
 impl fmt::Display for ErrorKind {
@@ -51,6 +67,8 @@ pub struct LullError {
     pub line: Option<u32>,
     /// 1-based column (if available).
     pub col: Option<u32>,
+    /// Source name / path (if available).
+    pub file: Option<String>,
 }
 
 impl LullError {
@@ -61,6 +79,7 @@ impl LullError {
             message: message.into(),
             line: None,
             col: None,
+            file: None,
         }
     }
 
@@ -76,6 +95,7 @@ impl LullError {
             message: message.into(),
             line: Some(line),
             col: Some(col),
+            file: None,
         }
     }
 
@@ -94,6 +114,14 @@ impl LullError {
         if self.line.is_none() {
             self.line = Some(line);
             self.col = Some(col);
+        }
+        self
+    }
+
+    /// Adds a source name to an error that has none (leaves an existing one untouched).
+    pub fn with_file(mut self, file: &str) -> Self {
+        if self.file.is_none() && !file.is_empty() {
+            self.file = Some(file.to_string());
         }
         self
     }

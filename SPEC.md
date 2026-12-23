@@ -2,7 +2,7 @@
 
 - **Language / Extension:** `lull` / `.lull`
 - **Slogan:** *Quiet syntax. Zero noise.*
-- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull repl`, `lull disasm <file.lull>`
+- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`
 - **Runtime Architecture:** Cargo Workspace — `crates/lull-core` (embeddable library + bytecode VM) and `crates/lull-cli` (standalone CLI + `StdHost`).
 
 ---
@@ -41,6 +41,13 @@ Values are dynamic; writing a type is not mandatory (`not forced`). If a type is
 
 `typeof(x)` returns the type name above as a `String`.
 
+### User-defined classes as type annotations
+- Any identifier may be written as a type name (`x: Fighter`) in variable declarations, parameters, return types, `for` loop variables and class fields.
+- Built-in type names keep their built-in checks with no behavior change.
+- A class expression declared as `var C = class { ... }` (or `val C = class { ... }`) takes the variable name `C` as its class name. A class expression used anywhere else is named `<class>`.
+- A user-defined type name accepts only `Instance` values whose runtime class name matches; everything else raises `TypeError` at runtime (for example `type mismatch: expected Fighter, found: Mage` or `type mismatch: expected Fighter, found: Number`).
+- An unknown type identifier is **not** a syntax error: it parses normally and fails at runtime with a `TypeError` naming the type (for example `expected Ghost, found: Number`), so forward declarations and typoed names stay catchable at runtime.
+
 ---
 
 ## 4. Variables, Visibility and Type Syntax
@@ -55,7 +62,7 @@ var plain = 42
 - `var`: mutable. `val`: constant (reassignment raises `MutabilityError`).
 - Default scope: `local`.
 - Aliases at file and function scope: `local` ≡ `private`, `global` ≡ `public`.
-- Inside a `class { ... }` body: `public` / `private` are **member visibility modifiers** (`local` / `global` on a member is a `SyntaxError`).
+- Inside a `class { ... }` body: `public` / `private` are **member visibility modifiers** (`local` / `global` on a member is a `SyntaxError`). A member with no visibility modifier defaults to **`private`**.
 - Declaring a new `var`/`val` with the same name in an inner scope shadows the outer one.
 
 ---
@@ -75,9 +82,18 @@ temp(_, 2) var writeOnly: String = "A" # unlimited reads
 - Special helpers (compiler special forms; **they do not consume allowance** and take a variable identifier directly):
   - `temp.left(x)` -> `[read = r, write = w]` (`nil` for unlimited)
   - `temp.set(x, r, w)` -> resets the allowances (can revive an exhausted variable)
+  - `temp.reset(x, r, w)` -> alias of `temp.set(x, r, w)` (same opcode and rules)
   - `temp.add(x, dr, dw)` -> adds/subtracts from the remaining allowance (lower bound `0`)
   - `temp.lock(x)` -> sets the remaining allowances to `(0, 0)`
+- `r` / `w` in `temp.set` and `temp.reset` must be `_` (unlimited) or an integer literal; on a `val` temp the resulting write quota must stay `0` (`MutabilityError` otherwise). A negative or malformed runtime quota raises `ValueError` / `TypeError`.
 - Using `temp.*` on a non-`temp` variable or on a literal/expression raises `TempError`.
+
+### `temp` interaction rules
+- **Initialization:** `temp(r, w) var x = init` sets the allowance; writing the initial value does not consume quota.
+- **Copy:** `var y = x` reads `x` once (1 read consumed); `y` is an ordinary independent variable, not a temp view.
+- **Argument passing:** evaluating `f(x)` reads `x` once at the call site; the callee receives an ordinary copied parameter that does not share quota with `x`. Writes to the parameter never affect the caller's temp.
+- **Closure capture:** a local temp cannot be captured by a nested function/closure (compile-time `RuntimeError`). A global (`public`/`global`) temp may be referenced inside functions and closures; every reference consumes that global temp's quota.
+- **Helpers:** `temp.left` / `temp.set` / `temp.reset` / `temp.add` / `temp.lock` are compiler special forms and do not consume quota themselves.
 
 ---
 
@@ -163,7 +179,9 @@ var p = Player("BayNoob", 100)   # no 'new'
 ```
 
 - Inside a method `self` is implicit (it is not written in the parameter list).
+- `public` / `private` are the member visibility modifiers; a field or method written without one defaults to **`private`**.
 - Accessing a `private` field/method from outside the class raises `AccessError`.
+- The class name can be used as a type annotation (`function f(x: Player)`, fields, return types, variables); see section 3.
 - Combines with `temp`, e.g. `temp(1, 0) val Boss = class { ... }`.
 - Inheritance (`class(Parent)`) is in v0.2.
 
@@ -173,7 +191,8 @@ var p = Player("BayNoob", 100)   # no 'new'
 ### `if / elseif / else` (`then` optional)
 ### `switch` (Multi-Match — Every Matching `case` Runs)
 - **Condition mode (`switch { ... }`):** Each `case` writes a full boolean expression; **all** blocks whose condition is true run in order.
-- **Value mode (`switch x { ... }`):** Each `case` is tested independently with the shorthands `case 1`, `case > 5`, `case 10, 20`; **all** blocks whose test passes run.
+- **Value mode (`switch x { ... }`):** Each `case` is tested independently with the shorthands `case 1`, `case == 1`, `case > 5`, `case 10, 20`; **all** blocks whose test passes run. `case == expr` is accepted as an alternative spelling of `case expr`.
+- In **condition mode**, writing `case == expr` is a `SyntaxError` with the hint to drop `==` (write `case expr` instead).
 - `default`: Runs only when **no** `case` matched.
 - `break` (inside a `case`): Only stops looking at the remaining `case`s of that `switch`; it does not break an enclosing loop.
 
@@ -194,9 +213,22 @@ try {
 } catch err {
     print(err.kind + ": " + err.message)
 }
+
+try {
+    expireSomeTemp()
+} catch err: TempExpiredError {
+    print("temp expired at line " + toString(err.line))
+} catch err: AccessError {
+    print("access error")
+} catch other {
+    print(other.kind + ": " + other.message)
+}
 ```
-- `err` is a `Table`: `[kind = String, message = String]`.
+- `err` is a `Table`: `[kind = String, message = String, line = Number|nil, file = String|nil]`.
+  - `line` is the 1-based source line, `file` is the source name (for example the `.lull` path) when available.
 - Standard `kind` values: `SyntaxError`, `TypeError`, `MutabilityError`, `TempExpiredError`, `TempError`, `AccessError`, `ValueError`, `ImportError`, `RuntimeError`.
+- **Typed catch:** `catch err: SomeErrorKind { ... }` runs only when `err.kind` equals `SomeErrorKind`.
+- **Chained catch:** clauses are tried in order. A typed clause that does not match rethrows the original error (preserving `kind`, `message`, `line` and `file`) so the next clause can handle it. An untyped `catch err` matches any error; if no clause matches, the error propagates to the outer handler / caller.
 
 ---
 
@@ -216,6 +248,10 @@ try {
   - `ch.recv()` -> blocks until a value arrives
   - `ch.tryRecv()` -> returns the value if available, otherwise `nil`
 - `Thread` handle methods: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "cancelled"`).
+- **Thread lifecycle:** a thread is created `"ready"`, enters `"running"` on `.start()`, and ends as either
+  - `"done"` - normal completion (conceptually *completed*) or an uncaught error (conceptually *failed*; the error is stored and rethrown by `.join()`), or
+  - `"cancelled"` - cooperative cancellation, either immediately while `"ready"` or at the next safe point while `"running"`.
+- **Safe-point cancellation:** a running thread checks its cancellation flag only at safe points (loop back-edges, function calls and `loop(delay)` waits), never mid-instruction. The cancellation error is not interceptable by `try/catch`, the VM unwinds cleanly, and the state becomes `"cancelled"`. `.join()` on a cancelled thread returns `nil`.
 
 ---
 
@@ -234,8 +270,8 @@ try {
 - **`pairs`:** Only the special form `for k, v in pairs(tbl)` exists. Calling `pairs(tbl)` on its own is an error (`ValueError`), and a non-`Table` argument raises `TypeError`. A key snapshot is taken at loop entry: first the 0-based numeric keys in ascending order, then the other keys in insertion order.
 - **`print`:** `print(a, b, ...)` joins its arguments with a single space (`" "`) and writes one line; `print()` prints an empty line; a `Number` with an integer value is printed without `.0`. Returns `nil`.
 - **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.1. `not` precedence behaves as `(not a) == b`.
-- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"`.
-  - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done`/`cancelled` it is a no-op.
+- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"`. Conceptually, a finished thread is *completed* or *failed*; both are reported as `"done"`, and failure is surfaced when `join()` rethrows the stored error. Cancellation is reported as `"cancelled"`.
+  - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done` (success) or `cancelled` it is a no-op returning `nil`.
   - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`cancelled` it is a no-op.
   - `start()` -> works only in the `"ready"` state; otherwise `RuntimeError`.
 - **`error(msg)`:** `kind = "RuntimeError"`; if `msg` is not a string it is converted to text with `toString`.

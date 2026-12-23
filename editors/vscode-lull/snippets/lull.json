@@ -8,6 +8,15 @@
     ],
     "description": "Function declaration"
   },
+  "Function keyword": {
+    "prefix": "function",
+    "body": [
+      "${1|public,local|} function ${2:name}(${3}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Function declaration"
+  },
   "Class": {
     "prefix": "class",
     "body": [
@@ -108,8 +117,33 @@
     ],
     "description": "Try-catch block"
   },
+  "Typed try-catch": {
+    "prefix": "catch",
+    "body": [
+      "try {",
+      "    $0",
+      "} catch ${1:err}: ${2|TempExpiredError,AccessError,TypeError,RuntimeError|} {",
+      "    print(${1:err}.kind + \": \" + ${1:err}.message + \" at \" + toString(${1:err}.line))",
+      "}"
+    ],
+    "description": "Try-catch for a specific error kind"
+  },
+  "Task thread": {
+    "prefix": "task.thread",
+    "body": [
+      "val ${1:t} = task.thread(function(${2:arg}) {",
+      "    $0",
+      "})",
+      "${1:t}.start()",
+      "${1:t}.join()"
+    ],
+    "description": "Run a function in an isolated-VM thread"
+  },
   "Temp variable": {
-    "prefix": "tempvar",
+    "prefix": [
+      "temp",
+      "tempvar"
+    ],
     "body": [
       "temp(${1:read}, ${2:write}) var ${3:name} = ${4:value}"
     ],

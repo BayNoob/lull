@@ -417,3 +417,208 @@ return total + f()";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "5");
 }
+
+// ----------------------------------------------------------------------
+// User-defined classes as type annotations (Step 1.1)
+// ----------------------------------------------------------------------
+
+const FIGHTERS: &str = r#"
+var Fighter = class {
+    public var name: String = "?"
+    public function init(n: String) { self.name = n }
+    public function power(): Number { return 10 }
+}
+
+var Mage = class {
+    public var name: String = "?"
+    public function init(n: String) { self.name = n }
+}
+
+function describe(x: Fighter): String {
+    return x.name
+}
+
+function makeFighter(): Fighter {
+    return Fighter("Kara")
+}
+
+function roundTrip(x: Fighter): Fighter {
+    return x
+}
+"#;
+
+#[test]
+fn class_type_annotation_accepts_instances() {
+    let src = format!(
+        "{}\nvar f: Fighter = Fighter(\"A\")\nf = Fighter(\"B\")\nvar g = roundTrip(f)\nreturn describe(g) + \":\" + makeFighter().name + \":\" + toString(g.power())",
+        FIGHTERS
+    );
+    let (v, _) = run_ok(&src);
+    assert_eq!(v.to_display_string(), "B:Kara:10");
+}
+
+#[test]
+fn class_type_annotation_wrong_class_is_type_error() {
+    let src = format!(
+        "{}\ntry {{ describe(Mage(\"B\")) }} catch e {{ return e.kind + \":\" + e.message }}\nreturn \"missing\"",
+        FIGHTERS
+    );
+    let (v, _) = run_ok(&src);
+    assert_eq!(
+        v.to_display_string(),
+        "TypeError:type mismatch: expected Fighter, found: Mage"
+    );
+
+    // Variable declaration and reassignment are checked too.
+    let src = format!(
+        "{}\nvar x: Fighter = Fighter(\"A\")\ntry {{ x = Mage(\"B\") }} catch e {{ return e.message }}\nreturn \"missing\"",
+        FIGHTERS
+    );
+    let (v, _) = run_ok(&src);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: Mage"
+    );
+
+    let src = format!(
+        "{}\nvar x: Fighter = Mage(\"B\")\nreturn x.name",
+        FIGHTERS
+    );
+    let e = run_err(&src);
+    assert_kind(&e, ErrorKind::TypeError, &src);
+    assert!(
+        e.message.contains("expected Fighter, found: Mage"),
+        "message: {}",
+        e.message
+    );
+}
+
+#[test]
+fn class_type_annotation_non_instance_is_type_error() {
+    let src = format!(
+        "{}\ntry {{ describe(5) }} catch e {{ return e.message }}\nreturn \"missing\"",
+        FIGHTERS
+    );
+    let (v, _) = run_ok(&src);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: Number"
+    );
+
+    let src = format!(
+        "{}\ntry {{ describe(\"text\") }} catch e {{ return e.message }}\nreturn \"missing\"",
+        FIGHTERS
+    );
+    let (v, _) = run_ok(&src);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: String"
+    );
+}
+
+#[test]
+fn class_type_annotation_return_and_field_are_checked() {
+    let src = r#"
+var Fighter = class {
+    public var name: String = "?"
+    public function init(n: String) { self.name = n }
+}
+var Mage = class {
+    public var name: String = "?"
+    public function init(n: String) { self.name = n }
+}
+function badFighter(): Fighter {
+    return Mage("B")
+}
+function badScalar(): Fighter {
+    return 7
+}
+var Squad = class {
+    public var lead: Fighter = Fighter("A")
+}
+"#;
+    let bad_field = format!(
+        "{}\nvar s = Squad()\ntry {{ s.lead = Mage(\"B\") }} catch e {{ return e.message }}\nreturn \"missing\"",
+        src
+    );
+    let (v, _) = run_ok(&bad_field);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: Mage"
+    );
+
+    let bad_return = format!(
+        "{}\ntry {{ badFighter() }} catch e {{ return e.message }}\nreturn \"missing\"",
+        src
+    );
+    let (v, _) = run_ok(&bad_return);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: Mage"
+    );
+
+    let bad_scalar_ret = format!(
+        "{}\ntry {{ badScalar() }} catch e {{ return e.message }}\nreturn \"missing\"",
+        src
+    );
+    let (v, _) = run_ok(&bad_scalar_ret);
+    assert_eq!(
+        v.to_display_string(),
+        "type mismatch: expected Fighter, found: Number"
+    );
+}
+
+#[test]
+fn class_type_annotation_unknown_name_is_type_error_at_runtime() {
+    let e = run_err("var x: Ghost = 1\nreturn x");
+    assert_kind(&e, ErrorKind::TypeError, "var x: Ghost = 1\nreturn x");
+    assert!(
+        e.message.contains("expected Ghost, found: Number"),
+        "message: {}",
+        e.message
+    );
+
+    let src = "\
+try { var x: Ghost = 1 } catch e { return e.kind + \":\" + e.message }
+return \"missing\"";
+    let (v, _) = run_ok(src);
+    assert_eq!(
+        v.to_display_string(),
+        "TypeError:type mismatch: expected Ghost, found: Number"
+    );
+}
+
+// ----------------------------------------------------------------------
+// Default class member visibility is private (Step 1.2)
+// ----------------------------------------------------------------------
+
+#[test]
+fn class_members_without_visibility_default_to_private() {
+    let src = r#"
+var Vault = class {
+    var secret: Number = 7
+    function reveal(): Number { return self.secret }
+    public function peek(): Number { return self.reveal() }
+}
+var v = Vault()
+var inner = v.peek()
+var fErr = ""
+var mErr = ""
+try { var x = v.secret } catch e { fErr = e.kind }
+try { var y = v.reveal() } catch e { mErr = e.kind }
+return toString(inner) + ":" + fErr + ":" + mErr
+"#;
+    let (v, _) = run_ok(src);
+    assert_eq!(v.to_display_string(), "7:AccessError:AccessError");
+
+    // A default-private field is also not assignable from outside.
+    let src = r#"
+var Box = class {
+    val n: Number = 1
+}
+var b = Box()
+try { b.n = 2 } catch e { return e.kind }
+return "missing""#;
+    let (v, _) = run_ok(src);
+    assert_eq!(v.to_display_string(), "AccessError");
+}

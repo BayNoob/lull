@@ -1,6 +1,6 @@
 //! `lull` command-line interface.
 //!
-//! `lull check <file.lull>`, `lull disasm <file.lull>`,
+//! `lull check <file.lull>`, `lull --check <file.lull>`, `lull disasm <file.lull>`,
 //! `lull run <file.lull>` (with `StdHost`) and `lull repl`.
 
 mod host;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use host::StdHost;
 use lull_core::Engine;
 
-const USAGE: &str = "Usage: lull <command> <file.lull>\nCommands: check, run, repl, disasm";
+const USAGE: &str = "Usage: lull <command> <file.lull>\nCommands: check, --check, run, repl, disasm";
 
 fn usage_error() -> ExitCode {
     eprintln!("{}", USAGE);
@@ -53,6 +53,30 @@ fn main() -> ExitCode {
                 Err(code) => return code,
             };
             match lull_core::engine::check(&source, path) {
+                Ok(()) => {
+                    println!("OK {}", path);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "--check" => {
+            // Fast editor/CI check: lex + parse + temp pre-check + bytecode
+            // compilation, without executing any user code.
+            if args.len() != 2 {
+                return usage_error();
+            }
+            let path = &args[1];
+            let source = match read_source(path) {
+                Ok(s) => s,
+                Err(code) => return code,
+            };
+            let result = lull_core::engine::check(&source, path)
+                .and_then(|()| lull_core::compile(&source, path).map(|_| ()));
+            match result {
                 Ok(()) => {
                     println!("OK {}", path);
                     ExitCode::SUCCESS

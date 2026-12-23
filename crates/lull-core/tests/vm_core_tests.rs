@@ -640,6 +640,48 @@ return "not caught"
 }
 
 #[test]
+fn temp_reset_alias_of_set() {
+    // `temp.reset` revives an exhausted variable and restores both quotas.
+    let src = r#"
+temp(1, 0) var a = 0
+var x = a
+try { var y = a } catch e { }
+temp.reset(a, 2, 1)
+a = 5
+var z = a
+var z2 = a
+var L = temp.left(a)
+return toString(z) + toString(z2) + ":" + toString(L.read) + ":" + toString(L.write)
+"#;
+    assert_eq!(eval_str(src), "55:0:0");
+
+    // `_` leaves a side unlimited.
+    let src = r#"
+temp(0, 0) var a = 0
+temp.reset(a, _, 1)
+a = 4
+var L = temp.left(a)
+return toString(a) + ":" + toString(L.read) + ":" + toString(L.write)
+"#;
+    assert_eq!(eval_str(src), "4:nil:0");
+
+    // Granting write quota to a val temp is still a MutabilityError.
+    rt_err(
+        "temp(1, 0) val a = \"A\"\ntemp.reset(a, 1, 1)",
+        ErrorKind::MutabilityError,
+    );
+
+    // Quotas must be `_` or integer literals.
+    let e = run_err("temp(1, 0) var a = 1\ntemp.reset(a, 2)");
+    assert_eq!(e.kind, ErrorKind::TempError);
+    let e = run_err("temp(1, 0) var a = 1\ntemp.reset(a, \"x\", 1)");
+    assert_eq!(e.kind, ErrorKind::TempError);
+
+    // Non-temp targets are rejected.
+    rt_err("var x = 1\ntemp.reset(x, 1, 1)", ErrorKind::TempError);
+}
+
+#[test]
 fn temp_non_temp_target_is_temp_error() {
     rt_err("var x = 1\ntemp.left(x)", ErrorKind::TempError);
     rt_err("val x = 1\ntemp.lock(x)", ErrorKind::TempError);

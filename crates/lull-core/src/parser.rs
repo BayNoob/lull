@@ -185,7 +185,7 @@ impl<'a> Parser<'a> {
                 } else if self.is_at(1, &TokenKind::LParen) {
                     self.parse_temp_decl()
                 } else {
-                    self.err("'temp' can only be used as a temp(r,w) declaration or temp.left/set/add/lock")
+                    self.err("'temp' can only be used as a temp(r,w) declaration or temp.left/set/reset/add/lock")
                 }
             }
             TokenKind::Var | TokenKind::Val => {
@@ -529,23 +529,23 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_optional_type(&mut self) -> Result<Option<TypeTag>, LullError> {
+    fn parse_optional_type(&mut self) -> Result<Option<TypeRef>, LullError> {
         if !self.eat(&TokenKind::Colon) {
             return Ok(None);
         }
         self.parse_type_name().map(Some)
     }
 
-    fn parse_type_name(&mut self) -> Result<TypeTag, LullError> {
+    fn parse_type_name(&mut self) -> Result<TypeRef, LullError> {
         let tok = self.peek().clone();
         match &tok.kind {
-            TokenKind::Ident(name) => match TypeTag::from_name(name) {
-                Some(t) => {
-                    self.advance();
-                    Ok(t)
-                }
-                None => self.err_at(&tok, format!("Unknown type: '{}'", name)),
-            },
+            TokenKind::Ident(name) => {
+                // Built-in names map to `Builtin`; any other identifier is a
+                // user-defined class annotation checked at runtime.
+                let ty = TypeRef::from_name(name);
+                self.advance();
+                Ok(ty)
+            }
             _ => {
                 let found = tok.kind.mnemonic();
                 self.err_at(&tok, format!("Type name expected, found: {}", found))
@@ -571,7 +571,7 @@ impl<'a> Parser<'a> {
     /// Parses the `(params)[: Ret]` part (before the body `{`).
     fn parse_fn_signature_and_body_header(
         &mut self,
-    ) -> Result<(Vec<Param>, Option<TypeTag>), LullError> {
+    ) -> Result<(Vec<Param>, Option<TypeRef>), LullError> {
         let params = self.parse_params()?;
         let return_type = self.parse_optional_type()?;
         Ok((params, return_type))
@@ -880,6 +880,11 @@ impl<'a> Parser<'a> {
     /// comma-separated `Eq` / `Rel` tests.
     fn parse_case_tests(&mut self, value_mode: bool) -> Result<Vec<CaseTest>, LullError> {
         if !value_mode {
+            if self.is(&TokenKind::EqEq) {
+                return self.err(
+                    "drop '==' after 'case' in a condition-mode switch (write 'case expr')",
+                );
+            }
             let e = self.parse_expr()?;
             return Ok(vec![CaseTest::Expr(e)]);
         }
@@ -897,6 +902,8 @@ impl<'a> Parser<'a> {
                 let e = self.parse_expr()?;
                 tests.push(CaseTest::Rel(op, e));
             } else {
+                // `case == expr` is accepted as a spelling of `case expr`.
+                self.eat(&TokenKind::EqEq);
                 let e = self.parse_expr()?;
                 tests.push(CaseTest::Eq(e));
             }
@@ -913,19 +920,51 @@ impl<'a> Parser<'a> {
     fn parse_try(&mut self) -> Result<Stmt, LullError> {
         let kw = self.advance(); // try
         let (line, col) = (kw.line, kw.col);
-        let body = self.parse_block()?;
-        self.expect(&TokenKind::Catch, "'catch'")?;
-        let (catch_name, _catch_tok) = self.expect_ident("catch error variable name")?;
-        let catch_body = self.parse_block()?;
-        Ok(Stmt::new(
+        let mut body = Some(self.parse_block()?);
+        let mut clauses: Vec<(String, Option<String>, Block)> = Vec::new();
+        while self.is(&TokenKind::Catch) {
+            self.advance(); // catch
+            let (catch_name, _catch_tok) = self.expect_ident("catch error variable name")?;
+            let catch_kind = if self.eat(&TokenKind::Colon) {
+                let (kind, _kind_tok) = self.expect_ident("error kind name")?;
+                Some(kind)
+            } else {
+                None
+            };
+            let catch_body = self.parse_block()?;
+            clauses.push((catch_name, catch_kind, catch_body));
+        }
+        if clauses.is_empty() {
+            return self.err("expected 'catch' after try block");
+        }
+        // Chained catches compile to nested try statements: the first clause is
+        // the innermost handler, and a typed clause rethrows on a kind mismatch
+        // so the following (outer) clause gets a chance to match.
+        let mut clauses = clauses.into_iter();
+        let (catch_name, catch_kind, catch_body) = clauses.next().expect("at least one catch clause");
+        let mut current = Stmt::new(
             StmtKind::Try {
-                body,
+                body: body.take().expect("try body"),
                 catch_name,
+                catch_kind,
                 catch_body,
             },
             line,
             col,
-        ))
+        );
+        for (catch_name, catch_kind, catch_body) in clauses {
+            current = Stmt::new(
+                StmtKind::Try {
+                    body: vec![current],
+                    catch_name,
+                    catch_kind,
+                    catch_body,
+                },
+                line,
+                col,
+            );
+        }
+        Ok(current)
     }
 
     // ------------------------------------------------------------------
@@ -1364,21 +1403,22 @@ impl<'a> Parser<'a> {
         if !self.is(&TokenKind::Dot) {
             return self.err_at(
                 &temp_tok,
-                "'temp' can only be used as a temp(r,w) declaration or temp.left/set/add/lock",
+                "'temp' can only be used as a temp(r,w) declaration or temp.left/set/reset/add/lock",
             );
         }
         self.advance(); // .
-        let (name, name_tok) = self.expect_ident("temp helper name (left/set/add/lock)")?;
+        let (name, name_tok) = self.expect_ident("temp helper name (left/set/reset/add/lock)")?;
         let op = match name.as_str() {
             "left" => TempOpKind::Left,
             "set" => TempOpKind::Set,
+            "reset" => TempOpKind::Reset,
             "add" => TempOpKind::Add,
             "lock" => TempOpKind::Lock,
             other => {
                 return self.err_at(
                     &name_tok,
                     format!(
-                        "Unknown temp helper: '{}' (left/set/add/lock)",
+                        "Unknown temp helper: '{}' (left/set/reset/add/lock)",
                         other
                     ),
                 );
@@ -1406,7 +1446,7 @@ impl<'a> Parser<'a> {
 
         let expected = match op {
             TempOpKind::Left | TempOpKind::Lock => 1,
-            TempOpKind::Set | TempOpKind::Add => 3,
+            TempOpKind::Set | TempOpKind::Reset | TempOpKind::Add => 3,
         };
         if args.len() != expected {
             return Err(LullError::at(
@@ -1440,7 +1480,7 @@ impl<'a> Parser<'a> {
         };
 
         let mut quota_args = Vec::new();
-        if matches!(op, TempOpKind::Set | TempOpKind::Add) {
+        if matches!(op, TempOpKind::Set | TempOpKind::Reset | TempOpKind::Add) {
             for (idx, arg) in args[1..].iter().enumerate() {
                 if is_temp_integer_literal(arg) {
                     quota_args.push(arg.clone());
@@ -1518,6 +1558,7 @@ impl<'a> Parser<'a> {
                 );
             }
 
+            // Class members default to `private` when no visibility keyword is written.
             let visibility = match self.peek_kind() {
                 TokenKind::Public => {
                     self.advance();
@@ -1527,13 +1568,7 @@ impl<'a> Parser<'a> {
                     self.advance();
                     Visibility::Private
                 }
-                _ => {
-                    let found = self.found();
-                    return self.err(format!(
-                        "class members must start with 'public' or 'private', found: {}",
-                        found
-                    ));
-                }
+                _ => Visibility::Private,
             };
 
             match self.peek_kind() {

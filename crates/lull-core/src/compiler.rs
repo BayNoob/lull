@@ -29,7 +29,7 @@ struct LocalVar {
     is_val: bool,
     is_temp: bool,
     temp_target: Option<TempTarget>,
-    type_tag: Option<TypeTag>,
+    type_tag: Option<TypeRef>,
 }
 
 #[derive(Debug, Default)]
@@ -50,7 +50,7 @@ struct GlobalSym {
     #[allow(dead_code)]
     is_val: bool,
     is_temp: bool,
-    type_tag: Option<TypeTag>,
+    type_tag: Option<TypeRef>,
 }
 
 /// Global symbol table carried between REPL sessions.
@@ -109,7 +109,7 @@ struct FnState {
     is_method: bool,
     exports: Vec<Arc<str>>,
     has_explicit_return: bool,
-    return_type: Option<TypeTag>,
+    return_type: Option<TypeRef>,
 }
 
 impl FnState {
@@ -326,6 +326,7 @@ fn collect_declared_stmt(s: &Stmt, out: &mut HashSet<String>) {
             body,
             catch_name,
             catch_body,
+            ..
         } => {
             out.insert(catch_name.clone());
             collect_declared_stmts(body, out);
@@ -687,6 +688,7 @@ fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut HashSet<String>) {
             body,
             catch_name,
             catch_body,
+            ..
         } => {
             free_refs_block(body, scopes, out);
             scopes.push(HashSet::new());
@@ -804,6 +806,19 @@ impl Compiler {
             (f.cur_line, f.cur_col)
         };
         self.emit(op, l, c)
+    }
+
+    /// Emits a top-of-stack type check for a built-in or named class type.
+    fn emit_type_check(&mut self, ty: &TypeRef, line: u32, col: u32) {
+        match ty {
+            TypeRef::Builtin(tag) => {
+                self.emit(OpCode::CheckType(*tag), line, col);
+            }
+            TypeRef::Named(name) => {
+                let cidx = self.string_const(name);
+                self.emit(OpCode::CheckTypeNamed(cidx), line, col);
+            }
+        }
     }
 
     /// Stores `DeclGlobal` metadata in the chunk and returns its index.
@@ -1182,7 +1197,7 @@ impl Compiler {
         is_val: bool,
         is_temp: bool,
         temp_target: Option<TempTarget>,
-        type_tag: Option<TypeTag>,
+        type_tag: Option<TypeRef>,
     ) -> u16 {
         let f = self.cur_mut();
         let slot = f.next_slot;
@@ -1190,13 +1205,13 @@ impl Compiler {
         if f.local_flags.len() <= slot as usize {
             f.local_flags.resize(slot as usize + 1, LocalFlag::default());
         }
-        let prev_flag = f.local_flags[slot as usize];
+        let prev_flag = f.local_flags[slot as usize].clone();
         let scope = f.scopes.last_mut().expect("at least one scope must exist");
         scope.saved_flags.push((slot, prev_flag));
         let is_cell = f.captured.contains(name);
         f.local_flags[slot as usize] = LocalFlag {
             is_val,
-            type_tag,
+            type_tag: type_tag.clone(),
             is_cell,
         };
         if f.next_slot > f.local_count {
@@ -1340,7 +1355,7 @@ impl Compiler {
                 *mutability,
                 *temp,
                 name,
-                *ty,
+                ty.clone(),
                 init.as_ref(),
                 stmt.line,
                 stmt.col,
@@ -1358,8 +1373,8 @@ impl Compiler {
             StmtKind::Return(opt) => {
                 self.cur_mut().has_explicit_return = true;
                 match opt {
-                    Some(e) => {
-                        if let Some(tag) = self.cur().return_type {
+                    Some(e) => match self.cur().return_type.clone() {
+                        Some(TypeRef::Builtin(tag)) => {
                             if let ExprKind::Ident(name) = &e.kind {
                                 if name != "_" {
                                     if let Some(slot) = self.plain_local(name) {
@@ -1396,11 +1411,18 @@ impl Compiler {
                             } else {
                                 self.emit(OpCode::ReturnTyped(tag), stmt.line, stmt.col);
                             }
-                        } else {
+                        }
+                        Some(TypeRef::Named(name)) => {
+                            self.compile_expr(e)?;
+                            let cidx = self.string_const(&name);
+                            self.emit(OpCode::CheckTypeNamed(cidx), stmt.line, stmt.col);
+                            self.emit(OpCode::Return, stmt.line, stmt.col);
+                        }
+                        None => {
                             self.compile_expr(e)?;
                             self.emit(OpCode::Return, stmt.line, stmt.col);
                         }
-                    }
+                    },
                     None => {
                         self.emit(OpCode::ReturnNil, stmt.line, stmt.col);
                     }
@@ -1423,7 +1445,7 @@ impl Compiler {
                 cond,
                 step,
                 body,
-            } => self.compile_for_c(var, *ty, init, cond, step, body, stmt.line, stmt.col),
+            } => self.compile_for_c(var, ty.clone(), init, cond, step, body, stmt.line, stmt.col),
             StmtKind::ForIn {
                 key,
                 value,
@@ -1440,8 +1462,16 @@ impl Compiler {
             StmtKind::Try {
                 body,
                 catch_name,
+                catch_kind,
                 catch_body,
-            } => self.compile_try(body, catch_name, catch_body, stmt.line, stmt.col),
+            } => self.compile_try(
+                body,
+                catch_name,
+                catch_kind.as_deref(),
+                catch_body,
+                stmt.line,
+                stmt.col,
+            ),
             StmtKind::Block(b) => self.compile_block_scoped(b),
             StmtKind::Empty => Ok(()),
         }
@@ -1458,7 +1488,7 @@ impl Compiler {
             let closure_const = self.compile_function_proto(
                 &decl.name,
                 &decl.params,
-                decl.return_type,
+                decl.return_type.clone(),
                 &decl.body,
                 false,
                 None,
@@ -1500,7 +1530,7 @@ impl Compiler {
             let closure_const = self.compile_function_proto(
                 &decl.name,
                 &decl.params,
-                decl.return_type,
+                decl.return_type.clone(),
                 &decl.body,
                 false,
                 None,
@@ -1511,7 +1541,7 @@ impl Compiler {
             let closure_const = self.compile_function_proto(
                 &decl.name,
                 &decl.params,
-                decl.return_type,
+                decl.return_type.clone(),
                 &decl.body,
                 false,
                 None,
@@ -1530,7 +1560,7 @@ impl Compiler {
         &mut self,
         name: &str,
         params: &[Param],
-        return_type: Option<TypeTag>,
+        return_type: Option<TypeRef>,
         body: &Block,
         is_method: bool,
         owner_class: Option<Arc<str>>,
@@ -1559,7 +1589,7 @@ impl Compiler {
         state.arity = arity;
         state.min_arity = min_arity;
         state.has_defaults = has_defaults;
-        state.return_type = return_type;
+        state.return_type = return_type.clone();
 
         self.functions.push(state);
         let result = self.compile_function_body(params, return_type, body, is_method);
@@ -1576,7 +1606,7 @@ impl Compiler {
     fn compile_function_body(
         &mut self,
         params: &[Param],
-        return_type: Option<TypeTag>,
+        return_type: Option<TypeRef>,
         body: &Block,
         is_method: bool,
     ) -> Result<(), LullError> {
@@ -1586,7 +1616,7 @@ impl Compiler {
         }
         let first_param_slot = if is_method { 1u16 } else { 0u16 };
         for p in params {
-            self.declare_local(&p.name, false, false, None, p.ty);
+            self.declare_local(&p.name, false, false, None, p.ty.clone());
         }
         // Captured parameters (and `self` in methods) are wrapped in a cell before
         // the body runs; closures share this cell.
@@ -1621,13 +1651,23 @@ impl Compiler {
         }
         // Typed parameter checks.
         for (i, p) in params.iter().enumerate() {
-            if let Some(tag) = p.ty {
+            if let Some(ty) = p.ty.clone() {
                 let slot = first_param_slot + i as u16;
                 let (line, col) = {
                     let f = self.cur();
                     (f.cur_line, f.cur_col)
                 };
-                self.emit(OpCode::CheckLocalType { slot, tag }, line, col);
+                match ty {
+                    TypeRef::Builtin(tag) => {
+                        self.emit(OpCode::CheckLocalType { slot, tag }, line, col);
+                    }
+                    TypeRef::Named(name) => {
+                        self.emit(OpCode::GetLocal(slot), line, col);
+                        let cidx = self.string_const(&name);
+                        self.emit(OpCode::CheckTypeNamed(cidx), line, col);
+                        self.emit(OpCode::Pop, line, col);
+                    }
+                }
             }
         }
         // Body.
@@ -1653,7 +1693,7 @@ impl Compiler {
         mutability: Mutability,
         temp: Option<TempQuota>,
         name: &str,
-        ty: Option<TypeTag>,
+        ty: Option<TypeRef>,
         init: Option<&Expr>,
         line: u32,
         col: u32,
@@ -1663,7 +1703,13 @@ impl Compiler {
         let is_global = (visibility.is_public() || self.repl_globals) && is_top;
 
         if let Some(init) = init {
-            self.compile_expr(init)?;
+            // `val Fighter = class { ... }`: name the class after the variable
+            // so it can be used as a type annotation.
+            if let ExprKind::Class(members) = &init.kind {
+                self.compile_class_expr(members, Some(name), init.line, init.col)?;
+            } else {
+                self.compile_expr(init)?;
+            }
         } else {
             self.emit(OpCode::Nil, line, col);
         }
@@ -1674,8 +1720,8 @@ impl Compiler {
                 Some(q) => (true, q.read, q.write),
                 None => (false, None, None),
             };
-            if let Some(t) = ty {
-                self.emit(OpCode::CheckType(t), line, col);
+            if let Some(t) = ty.as_ref() {
+                self.emit_type_check(t, line, col);
             }
             let decl_idx = self.add_decl(DeclInfo {
                 name: name_const,
@@ -1683,7 +1729,7 @@ impl Compiler {
                 is_temp,
                 read,
                 write,
-                type_tag: ty,
+                type_tag: ty.clone(),
             });
             self.emit(OpCode::DeclGlobal(decl_idx), line, col);
             self.globals.insert(
@@ -1720,8 +1766,8 @@ impl Compiler {
             } else {
                 None
             };
-            if let Some(t) = ty {
-                self.emit(OpCode::CheckType(t), line, col);
+            if let Some(t) = ty.as_ref() {
+                self.emit_type_check(t, line, col);
             }
             // If the local is captured, wrap its value in a cell.
             let is_cell = self.cur().captured.contains(name);
@@ -1777,10 +1823,11 @@ impl Compiler {
         col: u32,
     ) -> Result<(), LullError> {
         if let Some(lv) = self.lookup_local(name) {
+            let ty = lv.type_tag.clone();
             if lv.is_temp {
                 if let Some(TempTarget::Local { tid, .. }) = lv.temp_target {
-                    if let Some(t) = lv.type_tag {
-                        self.emit(OpCode::CheckType(t), line, col);
+                    if let Some(t) = ty.as_ref() {
+                        self.emit_type_check(t, line, col);
                     }
                     self.emit(OpCode::SetTemp(tid), line, col);
                 } else {
@@ -1790,8 +1837,8 @@ impl Compiler {
                 if lv.is_val {
                     self.emit(OpCode::ThrowVal, line, col);
                 }
-                match (lv.is_val, lv.type_tag) {
-                    (false, Some(tag)) => {
+                match (lv.is_val, ty) {
+                    (false, Some(TypeRef::Builtin(tag))) => {
                         self.emit(
                             OpCode::SetLocalChecked { slot: lv.slot, tag },
                             line,
@@ -1799,8 +1846,8 @@ impl Compiler {
                         );
                     }
                     (_, tag) => {
-                        if let Some(t) = tag {
-                            self.emit(OpCode::CheckType(t), line, col);
+                        if let Some(t) = tag.as_ref() {
+                            self.emit_type_check(t, line, col);
                         }
                         self.emit(OpCode::SetLocal(lv.slot), line, col);
                     }
@@ -1810,8 +1857,8 @@ impl Compiler {
         }
         if let Some(up) = self.resolve_upvalue(name) {
             let desc = self.cur().upvalues[up as usize].clone();
-            if let Some(t) = desc.type_tag {
-                self.emit(OpCode::CheckType(t), line, col);
+            if let Some(t) = desc.type_tag.as_ref() {
+                self.emit_type_check(t, line, col);
             }
             self.emit(OpCode::SetUpvalue(up), line, col);
             return Ok(());
@@ -1820,16 +1867,16 @@ impl Compiler {
             let name_const = self.string_const(&g.name);
             if g.is_temp {
                 let tid = self.add_temp_ref(TempRef::GlobalTemp(name_const));
-                if let Some(t) = g.type_tag {
-                    self.emit(OpCode::CheckType(t), line, col);
+                if let Some(t) = g.type_tag.as_ref() {
+                    self.emit_type_check(t, line, col);
                 }
                 self.emit(OpCode::SetTemp(tid), line, col);
             } else {
                 if g.is_val {
                     self.emit(OpCode::ThrowVal, line, col);
                 }
-                if let Some(t) = g.type_tag {
-                    self.emit(OpCode::CheckType(t), line, col);
+                if let Some(t) = g.type_tag.as_ref() {
+                    self.emit_type_check(t, line, col);
                 }
                 self.emit(OpCode::SetGlobal(name_const), line, col);
             }
@@ -1968,7 +2015,7 @@ impl Compiler {
                 if let Some(lv) = self.lookup_local(name) {
                     if !lv.is_temp
                         && !lv.is_val
-                        && matches!(lv.type_tag, None | Some(TypeTag::Number))
+                        && matches!(lv.type_tag, None | Some(TypeRef::Builtin(TypeTag::Number)))
                     {
                         let op = if inc {
                             OpCode::IncLocal(lv.slot)
@@ -2128,14 +2175,16 @@ impl Compiler {
                 let idx = self.compile_function_proto(
                     "<anon>",
                     params,
-                    *return_type,
+                    return_type.clone(),
                     body,
                     false,
                     None,
                 )?;
                 self.emit_here(OpCode::MakeClosure(idx));
             }
-            ExprKind::Class(members) => self.compile_class_expr(members, expr.line, expr.col)?,
+            ExprKind::Class(members) => {
+                self.compile_class_expr(members, None, expr.line, expr.col)?
+            }
             ExprKind::Table(entries) => {
                 self.emit_here(OpCode::NewTable);
                 for entry in entries {
@@ -2249,9 +2298,11 @@ impl Compiler {
     fn compile_class_expr(
         &mut self,
         members: &[ClassMember],
+        class_name: Option<&str>,
         line: u32,
         col: u32,
     ) -> Result<(), LullError> {
+        let resolved_name: Arc<str> = Arc::from(class_name.unwrap_or("<class>"));
         let mut fields: Vec<ClassFieldDef> = Vec::new();
         let mut methods: Vec<ClassMethodDef> = Vec::new();
         let mut field_closures: Vec<u32> = Vec::new();
@@ -2276,17 +2327,17 @@ impl Compiler {
                     let idx = self.compile_function_proto(
                         &format!("<field:{}>", name),
                         &[],
-                        *ty,
+                        ty.clone(),
                         &body,
                         true,
-                        Some(Arc::from("<class>")),
+                        Some(resolved_name.clone()),
                     )?;
                     field_closures.push(idx);
                     fields.push(ClassFieldDef {
                         name: Arc::from(name.as_str()),
                         is_public,
                         is_val: *mutability == Mutability::Val,
-                        type_tag: *ty,
+                        type_tag: ty.clone(),
                     });
                 }
                 ClassMember::Method {
@@ -2299,10 +2350,10 @@ impl Compiler {
                     let idx = self.compile_function_proto(
                         name,
                         params,
-                        *return_type,
+                        return_type.clone(),
                         body,
                         true,
-                        Some(Arc::from("<class>")),
+                        Some(resolved_name.clone()),
                     )?;
                     method_closures.push(idx);
                     methods.push(ClassMethodDef {
@@ -2323,7 +2374,7 @@ impl Compiler {
             self.emit_here(OpCode::MakeClosure(*cidx));
         }
         let class_def = ClassDef {
-            name: Arc::from("<class>"),
+            name: resolved_name,
             fields,
             methods,
         };
@@ -2477,6 +2528,7 @@ impl Compiler {
         let helper = match op {
             TempOpKind::Left => "left",
             TempOpKind::Set => "set",
+            TempOpKind::Reset => "reset",
             TempOpKind::Add => "add",
             TempOpKind::Lock => "lock",
         };
@@ -2540,11 +2592,11 @@ impl Compiler {
             TempOpKind::Lock => {
                 self.emit(OpCode::TempLock(tid), line, col);
             }
-            TempOpKind::Set | TempOpKind::Add => {
+            TempOpKind::Set | TempOpKind::Reset | TempOpKind::Add => {
                 for a in args {
                     self.compile_quota_expr(a, line, col)?;
                 }
-                if op == TempOpKind::Set {
+                if matches!(op, TempOpKind::Set | TempOpKind::Reset) {
                     self.emit(OpCode::TempSet(tid), line, col);
                 } else {
                     self.emit(OpCode::TempAdd(tid), line, col);
@@ -2784,7 +2836,7 @@ impl Compiler {
     fn compile_for_c(
         &mut self,
         var: &str,
-        ty: Option<TypeTag>,
+        ty: Option<TypeRef>,
         init: &Expr,
         cond: &Expr,
         step: &Stmt,
@@ -2795,8 +2847,8 @@ impl Compiler {
         let outer_depth = self.cur().next_slot;
         self.open_scope();
         self.compile_expr(init)?;
-        if let Some(t) = ty {
-            self.emit(OpCode::CheckType(t), line, col);
+        if let Some(t) = ty.as_ref() {
+            self.emit_type_check(t, line, col);
         }
         if self.cur().captured.contains(var) {
             self.emit(OpCode::MakeCell, line, col);
@@ -3117,6 +3169,7 @@ impl Compiler {
         &mut self,
         body: &Block,
         catch_name: &str,
+        catch_kind: Option<&str>,
         catch_body: &Block,
         line: u32,
         col: u32,
@@ -3135,7 +3188,27 @@ impl Compiler {
         if self.cur().captured.contains(catch_name) {
             self.emit_cell_wrap_slot(catch_slot, line, col);
         }
-        self.compile_items(catch_body)?;
+        if let Some(kind) = catch_kind {
+            // `catch err: Kind { ... }`: run the body only when `err.kind` matches,
+            // otherwise rethrow the original error so an outer clause can handle it.
+            let key_const = self.string_const("kind");
+            let kind_const = self.string_const(kind);
+            self.emit(OpCode::GetLocal(catch_slot), line, col);
+            self.emit(OpCode::GetMember(key_const), line, col);
+            self.emit(OpCode::Const(kind_const), line, col);
+            self.emit(OpCode::Eq, line, col);
+            let j_match = self.emit_here(OpCode::JumpIfFalse(u32::MAX));
+            self.compile_items(catch_body)?;
+            let j_done = self.emit_jump();
+            let rethrow_ip = self.cur().code.len();
+            self.patch_jump(j_match, rethrow_ip);
+            self.emit(OpCode::GetLocal(catch_slot), line, col);
+            self.emit(OpCode::Throw, line, col);
+            let done_ip = self.cur().code.len();
+            self.patch_jump(j_done, done_ip);
+        } else {
+            self.compile_items(catch_body)?;
+        }
         self.close_scope();
         let end = self.cur().code.len();
         self.patch_jump(jend, end);

@@ -492,6 +492,39 @@ fn disasm_examples_main_exit_zero() {
 }
 
 #[test]
+fn double_dash_check_compiles_valid_file_without_executing() {
+    let f = write_temp_file("double_check_ok", "print(\"must-not-run\")\nvar x = 1 + 2\n");
+    let out = run(&["--check", f.to_str().unwrap()]);
+    let expected = format!("OK {}", f.display());
+    assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), expected, "stdout: {:?}", stdout(&out));
+    assert!(!stdout(&out).contains("must-not-run"), "must not execute the program");
+    assert!(stderr(&out).is_empty(), "stderr: {}", stderr(&out));
+    cleanup(&f);
+}
+
+#[test]
+fn double_dash_check_reports_compiler_only_errors_with_position() {
+    // `for-in` over a non-`pairs` iterable parses fine but fails in the compiler.
+    let f = write_temp_file("double_check_compile_err", "var arr = [1, 2]\nfor x in arr { print(x) }\n");
+    let out = run(&["--check", f.to_str().unwrap()]);
+    assert_eq!(code(&out), 1, "stdout: {} stderr: {}", stdout(&out), stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("SyntaxError"), "stderr: {}", err);
+    assert!(err.contains("pairs"), "stderr: {}", err);
+    assert!(err.contains("(2:"), "line information should be present: {}", err);
+    assert!(stdout(&out).is_empty(), "stdout should be empty on error");
+    cleanup(&f);
+}
+
+#[test]
+fn double_dash_check_without_file_prints_usage_exit_two() {
+    let out = run(&["--check"]);
+    assert_eq!(code(&out), 2);
+    assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
+}
+
+#[test]
 fn check_examples_pass_via_cli() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

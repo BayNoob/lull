@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::ast::{BinOp, TypeTag};
+use crate::ast::{BinOp, TypeRef, TypeTag};
 
 /// Virtual machine instructions.
 ///
@@ -104,6 +104,11 @@ pub enum OpCode {
 
     // --- Optional type check (inspects the top of the stack without consuming it) ---
     CheckType(TypeTag),
+    /// Checks the top of the stack against a user-defined class name
+    /// (`constants[cidx]` is a `String`); the instance's class name must match.
+    CheckTypeNamed(u32),
+    /// Rethrows an error table (used by non-matching typed `catch` clauses).
+    Throw,
     /// Attempt to assign to a `val` local variable: always raises `MutabilityError`.
     ThrowVal,
     /// Typed parameter prologue: checks local `slot` against `tag` without
@@ -248,6 +253,8 @@ impl OpCode {
             OpCode::PopTry => "POP_TRY",
             OpCode::Import => "IMPORT",
             OpCode::CheckType(_) => "CHECK_TYPE",
+            OpCode::CheckTypeNamed(_) => "CHECK_TYPE_NAMED",
+            OpCode::Throw => "THROW",
             OpCode::ThrowVal => "THROW_VAL",
             OpCode::CheckLocalType { .. } => "CHECK_LOCAL_TYPE",
             OpCode::SetLocalChecked { .. } => "SET_LOCAL_CHECKED",
@@ -352,7 +359,7 @@ pub struct DeclInfo {
     pub is_temp: bool,
     pub read: Option<u32>,
     pub write: Option<u32>,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
 }
 
 /// Operand of a fused comparison branch (`OpCode::CmpJump`).
@@ -451,10 +458,10 @@ impl Chunk {
 }
 
 /// Local slot flags (`val` / type tag / cell).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocalFlag {
     pub is_val: bool,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
     /// The slot value is stored as a `Value::Cell` (captured by a closure).
     pub is_cell: bool,
 }
@@ -491,7 +498,7 @@ pub struct UpvalueDesc {
     pub source: UpvalueSource,
     pub name: Arc<str>,
     pub is_val: bool,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
 }
 
 /// Class field definition (compile-time metadata).
@@ -500,7 +507,7 @@ pub struct ClassFieldDef {
     pub name: Arc<str>,
     pub is_public: bool,
     pub is_val: bool,
-    pub type_tag: Option<TypeTag>,
+    pub type_tag: Option<TypeRef>,
 }
 
 /// Class method definition (compile-time metadata).
