@@ -24,6 +24,7 @@
       <span>lull</span>
     </a>
     <div class="topbar-actions">
+      <a class="topbar-link" href="playground.html">Playground</a>
       <a class="topbar-link" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases</a>
       <a class="topbar-link" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
       <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
@@ -42,6 +43,7 @@
         <a href="#overview">Overview</a>
         <a href="#quickstart">Quick start</a>
         <a href="#cli">CLI reference</a>
+        <a href="playground.html">Browser playground <span aria-hidden="true">↗</span></a>
 
         <p class="nav-title">Language guide</p>
         <a href="#variables">Variables &amp; types</a>
@@ -84,6 +86,7 @@
           <p class="lead">lull is a small scripting language built on a bytecode compiler, stack VM, and embeddable core engine. It gives you classes, closures, quotas, and isolated tasks with a compact, readable syntax — and a runtime you can embed in Rust.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#quickstart">Get started</a>
+            <a class="btn btn-ghost" href="playground.html">Try in browser</a>
             <a class="btn btn-ghost btn-download" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Download</a>
             <a class="btn btn-ghost" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">View on GitHub</a>
           </div>
@@ -545,11 +548,14 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall-lull-windows.
           <li>Full LSP integration and an <code>http</code> standard library</li>
         </ul>
         <p>Available since v0.5.0: <code>math</code>, <code>random</code>, <code>json</code>, and Host-gated <code>fs</code> modules. Not yet available: network access, inheritance, and JIT/native compilation; network access still belongs in a Rust <code>Host</code> / embedding layer.</p>
+        <p>There is also a <a href="playground.html">browser playground</a>: the same bytecode compiler and stack VM compiled to WebAssembly, running inside a sandbox with no input, filesystem, clock, or threads.</p>
       </section>
 
       <footer class="site-footer">
         <img src="assets/lull-icon.svg" width="26" height="26" alt="">
         <span>lull — Quiet syntax. Zero noise.</span>
+        <span class="dot">·</span>
+        <a href="playground.html">Playground</a>
         <span class="dot">·</span>
         <a href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
         <span class="dot">·</span>

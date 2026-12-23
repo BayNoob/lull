@@ -5,6 +5,7 @@
   A small scripting language built on a Rust bytecode compiler, stack VM, and embeddable core engine.</p>
   <p>
     <a href="https://baynoob.github.io/lull/"><strong>Documentation</strong></a> &middot;
+    <a href="https://baynoob.github.io/lull/playground.html"><strong>Playground</strong></a> &middot;
     <a href="SPEC.md"><strong>Specification</strong></a> &middot;
     <a href="examples/main.lull"><strong>Examples</strong></a> &middot;
     <a href="https://github.com/BayNoob/lull/releases"><strong>Releases</strong></a> &middot;
@@ -19,7 +20,7 @@
   </p>
 </div>
 
-`lull` (`.lull`) is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide, and the full guide is published at **https://baynoob.github.io/lull/**. The current release is **0.5.0** (language specification **v0.5.0**).
+`lull` (`.lull`) is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide, and the full guide is published at **https://baynoob.github.io/lull/**. The current release is **0.5.0** (language specification **v0.5.0**). You can also try lull right in the browser at **https://baynoob.github.io/lull/playground.html** — the same compiler and VM compiled to WebAssembly, running in a sandbox.
 
 - No external crate dependencies (only `std`).
 - `crates/lull-core` never touches the outside world directly: all I/O goes through the `Host` trait.
@@ -105,6 +106,19 @@ Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extens
 
 Then run `Developer: Reload Window` in VS Code and open a `.lull` file. Set `lull.executablePath` in settings if `lull` is not on your `PATH`.
 
+## Browser playground
+
+The docs site includes a playground at **https://baynoob.github.io/lull/playground.html**. It runs the same compiler and stack VM compiled to WebAssembly through the `crates/lull-wasm` crate. The embedded Host is sandboxed: `input()`, user modules, `import("fs")`, real time/sleep, and `task.thread` are unavailable; output is capped at 500 lines / 64 KB and execution stops after 2,000,000 VM steps.
+
+To rebuild the wasm artifact after changing `lull-core` or `lull-wasm`:
+
+```powershell
+rustup target add wasm32-unknown-unknown
+powershell -ExecutionPolicy Bypass -File scripts\playground\build-playground.ps1
+```
+
+The script builds `lull-wasm` in release mode, copies it to `docs/assets/lull-playground.wasm`, and runs `scripts/playground/test-playground.js` with Node (which executes every playground sample plus sandbox and error-envelope checks). `cargo test -p lull-wasm` also runs host-side tests for the bridge.
+
 ## Language at a glance
 
 For the full syntax and semantics, see [`SPEC.md`](SPEC.md) and the end-to-end example [`examples/main.lull`](examples/main.lull).
@@ -174,6 +188,8 @@ sandbox: step limit triggered (RuntimeError)
 ```text
 crates/lull-core/       Lexer, parser, AST, bytecode compiler, VM, stdlib, JSON, Host, task
 crates/lull-cli/        lull command line (run, check, --check, disasm, repl, --version) and StdHost
+crates/lull-wasm/       WebAssembly bridge for the browser playground (lull-core + sandboxed Host)
+docs/                   Documentation site and browser playground (playground.html, assets/lull-playground.wasm)
 examples/main.lull      End-to-end language example (with math_util.lull)
 examples/dungeon_lite.lull Example game-like program using classes, JSON, random and math
 examples/math_util.lull Example module
@@ -182,6 +198,7 @@ examples/embed_rust/    Rust embedding example
 editors/vscode-lull/    VS Code extension (highlighting, diagnostics, run, snippets, theme)
 assets/                 lull icon master (SVG, PNG, multi-resolution ICO)
 scripts/windows/        Inno Setup installer script, per-user .lull association scripts, double-click runner
+scripts/playground/     Build script and smoke test for the WebAssembly playground
 skills/                 AI/agent development workflow and test matrix (project tooling, not a language feature)
 .github/workflows/      CI release workflow (tag-driven Windows setup.exe, portable zip, VSIX)
 SPEC.md                 Language specification (single source of truth)

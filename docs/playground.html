@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>lull playground — run lull in your browser</title>
+  <meta name="description" content="Try lull in your browser: the bytecode VM compiled to WebAssembly, with a sandboxed editor and live output.">
+  <meta name="theme-color" content="#15103A">
+  <link rel="icon" type="image/svg+xml" href="assets/lull-icon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="playground.css">
+</head>
+<body class="playground-page">
+  <a class="skip-link" href="#playground">Skip to playground</a>
+
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="lull documentation home">
+      <img src="assets/lull-icon.svg" width="30" height="30" alt="">
+      <span>lull</span>
+    </a>
+    <div class="topbar-actions">
+      <a class="topbar-link" href="index.html">Docs</a>
+      <a class="topbar-link" href="index.html#stdlib">Stdlib</a>
+      <a class="topbar-link" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases</a>
+      <a class="topbar-link" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
+      <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
+        <span class="theme-icon" aria-hidden="true">◐</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="playground-shell" id="playground">
+    <div class="playground-head">
+      <p class="eyebrow">lull v0.5.0 · WebAssembly sandbox</p>
+      <h1>Playground</h1>
+      <p class="lead">Write and run lull right in your browser. The same bytecode compiler and stack VM from <code>lull-core</code> are compiled to WebAssembly, so classes, <code>temp</code>, <code>err.trace</code>, <code>json</code>, <code>math</code>, and <code>random</code> all work here.</p>
+    </div>
+
+    <section class="pg-workspace" aria-label="lull playground">
+      <div class="pg-pane pg-editor-pane">
+        <div class="pg-toolbar">
+          <label class="pg-label" for="sampleSelect">Sample</label>
+          <select id="sampleSelect" class="pg-select">
+            <option value="hello">Hello &amp; interpolation</option>
+            <option value="classes">Classes &amp; methods</option>
+            <option value="json">JSON &amp; tables</option>
+            <option value="errors">Errors &amp; err.trace</option>
+            <option value="dungeon">Mini dungeon</option>
+          </select>
+          <span class="pg-spacer"></span>
+          <button class="btn btn-primary pg-run" id="runButton" type="button" disabled>Run</button>
+        </div>
+        <textarea id="codeEditor" class="pg-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="lull source code"></textarea>
+      </div>
+
+      <div class="pg-pane pg-output-pane">
+        <div class="pg-toolbar">
+          <span class="pg-output-title">Output</span>
+          <span class="pg-run-meta" id="runMeta" aria-hidden="true"></span>
+          <span class="pg-spacer"></span>
+          <button class="btn btn-ghost pg-clear" id="clearButton" type="button">Clear</button>
+        </div>
+        <pre id="output" class="pg-output" data-nocopy aria-live="polite"></pre>
+      </div>
+    </section>
+
+    <p class="pg-status" id="status" role="status">Loading WebAssembly runtime…</p>
+    <p class="pg-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> (or <kbd>⌘</kbd> + <kbd>Enter</kbd>) runs the program. The sandbox has no <code>input()</code>, no network, no user modules, no real filesystem (<code>import("fs")</code> is denied), no real clock or sleeps, and <code>task.thread</code> is disabled. Output is capped at 500 lines and execution stops after 2,000,000 VM steps. Programs are stored only in this browser.</p>
+  </main>
+
+  <script src="script.js"></script>
+  <script src="playground.js"></script>
+</body>
+</html>

@@ -265,11 +265,13 @@ pub fn channel_try_recv(
 // Thread
 // ----------------------------------------------------------------------
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct Job {
     closure: SendableClosure,
     args: Vec<SendableValue>,
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 enum ThreadState {
     /// Not started yet; the job is stored here.
     Ready(Option<Job>),
@@ -280,6 +282,7 @@ enum ThreadState {
     Cancelled,
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct ThreadShared {
     state: Mutex<ThreadState>,
     cancel: Arc<AtomicBool>,
@@ -372,12 +375,27 @@ impl ThreadHandle {
                 "thread job not found",
             ));
         };
-        let shared = self.shared.clone();
-        let handle = std::thread::spawn(move || {
-            run_job(shared, job);
-        });
-        *self.shared.handle.lock().unwrap() = Some(handle);
-        Ok(())
+        #[cfg(target_arch = "wasm32")]
+        {
+            // WebAssembly without threads cannot spawn OS threads. Record the
+            // failure on the handle (so `.status()` / `.error()` / `.join()`
+            // still behave normally) instead of trapping the instance.
+            let _ = job;
+            let message = "threads are not supported in this WebAssembly sandbox";
+            *self.shared.error.lock().unwrap() =
+                Some(LullError::new(ErrorKind::RuntimeError, message));
+            *self.shared.state.lock().unwrap() = ThreadState::Failed;
+            return Err(LullError::new(ErrorKind::RuntimeError, message));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let shared = self.shared.clone();
+            let handle = std::thread::spawn(move || {
+                run_job(shared, job);
+            });
+            *self.shared.handle.lock().unwrap() = Some(handle);
+            Ok(())
+        }
     }
 
     /// Waits for the thread. While `ready` raises `RuntimeError`; when `done` it
@@ -456,6 +474,7 @@ impl ThreadHandle {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn run_job(shared: Arc<ThreadShared>, job: Job) {
     let cancel = shared.cancel.clone();
     let host = shared.res.host.clone();
