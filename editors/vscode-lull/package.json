@@ -2,7 +2,7 @@
   "name": "lull",
   "displayName": "lull",
   "description": "Syntax highlighting (including string interpolation), autocomplete, hover docs, snippets, diagnostics, quick fixes, Run command, and a color theme for the lull (.lull) language.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "lull-lang",
   "license": "MIT",
   "icon": "./icons/lull-icon.png",

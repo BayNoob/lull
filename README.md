@@ -92,8 +92,8 @@ The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code exten
 See `editors/vscode-lull/README.md` for installation details; quick paths (pick one):
 
 ```powershell
-code --install-extension editors/vscode-lull/lull-0.4.1.vsix   # if packaged with vsce
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.1"
+code --install-extension editors/vscode-lull/lull-0.4.2.vsix   # if packaged with vsce
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.2"
 ```
 
 Then run `Developer: Reload Window` in VS Code and open a `.lull` file. Set `lull.executablePath` in settings if `lull` is not on your `PATH`.

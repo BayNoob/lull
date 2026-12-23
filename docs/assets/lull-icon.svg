@@ -1,11 +1,81 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="lull logo">
   <title>lull</title>
-  <rect x="10" y="10" width="236" height="236" rx="56" fill="#4F46E5"/>
-  <mask id="moon">
-    <rect width="256" height="256" fill="#000"/>
-    <circle cx="104" cy="128" r="64" fill="#fff"/>
-    <circle cx="126" cy="114" r="50" fill="#000"/>
-  </mask>
-  <rect width="256" height="256" fill="#FBBF24" mask="url(#moon)"/>
-  <rect x="176" y="148" width="46" height="16" rx="8" fill="#99F6E4"/>
+  <defs>
+    <linearGradient id="tile" x1="30" y1="14" x2="226" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5B3BFF"/>
+      <stop offset="0.45" stop-color="#3718B8"/>
+      <stop offset="0.78" stop-color="#240B86"/>
+      <stop offset="1" stop-color="#4C28E2"/>
+    </linearGradient>
+    <linearGradient id="sweepTop" x1="22" y1="14" x2="150" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9077FF"/>
+      <stop offset="0.5" stop-color="#6C4EF6"/>
+      <stop offset="1" stop-color="#4A2AD4" stop-opacity="0.1"/>
+    </linearGradient>
+    <linearGradient id="sweepBottom" x1="176" y1="204" x2="240" y2="152" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8A6EFF"/>
+      <stop offset="1" stop-color="#5B3BE8" stop-opacity="0.15"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.46" cy="0.5" r="0.64">
+      <stop offset="0" stop-color="#12043A" stop-opacity="0.62"/>
+      <stop offset="0.58" stop-color="#1B0952" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#1B0952" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon" x1="84" y1="68" x2="192" y2="186" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.6" stop-color="#F8F4FF"/>
+      <stop offset="1" stop-color="#E1D4FF"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="88" y1="172" x2="126" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9B7DFF"/>
+      <stop offset="0.55" stop-color="#BBA4FF"/>
+      <stop offset="1" stop-color="#EFE8FF"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="40" y1="170" x2="214" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E9DEFF"/>
+      <stop offset="0.4" stop-color="#C9B2FF"/>
+      <stop offset="0.72" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="dropShadow" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy="7" stdDeviation="8" flood-color="#11063A" flood-opacity="0.55"/>
+    </filter>
+    <filter id="sparkGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="3.6" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="tileClip">
+      <rect x="10" y="10" width="236" height="236" rx="58"/>
+    </clipPath>
+  </defs>
+
+  <rect x="10" y="10" width="236" height="236" rx="58" fill="url(#tile)"/>
+  <g clip-path="url(#tileClip)">
+    <path d="M10 10 H132 C118 68 74 118 10 152 Z" fill="url(#sweepTop)"/>
+    <path d="M246 146 C226 208 184 246 118 246 H246 Z" fill="url(#sweepBottom)"/>
+    <rect x="10" y="10" width="236" height="236" fill="url(#vignette)"/>
+  </g>
+
+  <!-- orbital ring behind the letter -->
+  <g transform="rotate(-25 128 132)">
+    <ellipse cx="128" cy="132" rx="89" ry="24" fill="none" stroke="#C3AAFF" stroke-width="7" opacity="0.5" filter="url(#softGlow)"/>
+    <ellipse cx="128" cy="132" rx="89" ry="24" fill="none" stroke="url(#ring)" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- four-point sparkle -->
+  <path d="M174 60 C176.2 71.6 177.6 73 189 75 C177.6 77 176.2 78.4 174 90 C171.8 78.4 170.4 77 159 75 C170.4 73 171.8 71.6 174 60 Z" fill="#FFFFFF" filter="url(#sparkGlow)"/>
+
+  <!-- ribbon "l" -->
+  <g filter="url(#dropShadow)">
+    <path d="M80 102 C80 81 96 68 114 68 C121 68 124 73 124 81 L124 127 C124 140 131 147 145 148 L166 148 C182 148 192 154 192 165 C192 177 181 186 164 186 L108 186 C91 186 80 177 80 160 Z" fill="url(#ribbon)"/>
+  </g>
+  <path d="M124 127 C120 141 108 153 93 164 C90 166 88 168 87 171 C94 180 105 186 120 186 C124 175 133 163 147 152 C132 148 124 139 124 127 Z" fill="url(#fold)"/>
+
+  <rect x="10.5" y="10.5" width="235" height="235" rx="57.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
 </svg>

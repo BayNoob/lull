@@ -44,7 +44,7 @@ The theme is optional; when the extension is active, colors follow your current 
 Copy the folder into the VS Code extensions directory and restart VS Code:
 
 ```powershell
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.1"
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.2"
 ```
 
 ### Option 3: VSIX package
@@ -52,7 +52,7 @@ Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extens
 ```powershell
 cd editors\vscode-lull
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension lull-0.4.1.vsix
+code --install-extension lull-0.4.2.vsix
 ```
 
 ### Test
