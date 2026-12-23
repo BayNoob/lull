@@ -7,17 +7,19 @@
     <a href="https://baynoob.github.io/lull/"><strong>Documentation</strong></a> &middot;
     <a href="SPEC.md"><strong>Specification</strong></a> &middot;
     <a href="examples/main.lull"><strong>Examples</strong></a> &middot;
+    <a href="https://github.com/BayNoob/lull/releases"><strong>Releases</strong></a> &middot;
     <a href="https://github.com/BayNoob/lull"><strong>GitHub</strong></a>
   </p>
   <p>
     <a href="https://baynoob.github.io/lull/"><img alt="Documentation" src="https://img.shields.io/badge/docs-online-5B4BFF?style=flat-square"></a>
+    <a href="https://github.com/BayNoob/lull/releases"><img alt="Version 0.4.2" src="https://img.shields.io/badge/version-0.4.2-8B5CF6?style=flat-square"></a>
     <img alt="Rust std only" src="https://img.shields.io/badge/Rust-std%20only-FBBF24?style=flat-square&logo=rust&logoColor=1E1B4B">
     <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-99F6E4?style=flat-square"></a>
     <a href="SPEC.md"><img alt="Spec v0.1" src="https://img.shields.io/badge/spec-v0.1-312E81?style=flat-square"></a>
   </p>
 </div>
 
-`lull` (`.lull`) is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide, and the full guide is published at **https://baynoob.github.io/lull/**.
+`lull` (`.lull`) is a small programming language built from a **bytecode compiler + stack-based VM** and an embeddable core engine, written in Rust. The single source of truth is [`SPEC.md`](SPEC.md); this README is the user guide, and the full guide is published at **https://baynoob.github.io/lull/**. The current release is **0.4.2** (language specification **v0.1**).
 
 - No external crate dependencies (only `std`).
 - `crates/lull-core` never touches the outside world directly: all I/O goes through the `Host` trait.
@@ -43,16 +45,19 @@ cargo build --release
 
 ```text
 lull <command> <file.lull>
-Commands: check, --check, run, repl, disasm
+Commands: check, --check, run, repl, disasm, --version (-V)
 ```
 
 | Command | Description |
 | --- | --- |
 | `lull run <file.lull>` | Runs a program with `StdHost` (stdout/stdin, file modules, clock, sleep). |
 | `lull check <file.lull>` | Performs lex + parse + `temp` pre-checks; prints `OK <file>` on success. |
-| `lull --check <file.lull>` | Fast editor/CI check: lex + parse + `temp` pre-checks + bytecode compilation, without executing; prints `OK <file>` or `Kind: message (line:col)` on stderr. |
+| `lull --check <file.lull>` | Full editor/CI check: lex + parse + `temp` pre-checks + bytecode compilation, without executing; prints `OK <file>` or `Kind: message (line:col)` on stderr. |
 | `lull disasm <file.lull>` | Prints the compiled bytecode in readable form. |
 | `lull repl` | Opens an interactive session with a persistent global environment. |
+| `lull --version`, `lull -V` | Prints `lull 0.4.2` and exits with code `0`. |
+
+`lull check` and `lull --check` both exist on purpose: `check` is the lightweight syntax/`temp` pre-check, while `--check` additionally compiles the program to bytecode without running it, which is what editors and CI use to catch compiler-only errors.
 
 Shorthand: if the single argument ends with `.lull`, `run` is assumed (`lull file.lull` ≡ `lull run file.lull`).
 
@@ -66,6 +71,7 @@ cargo run -p lull-cli -- check examples/main.lull
 cargo run -p lull-cli -- --check examples/main.lull
 cargo run -p lull-cli -- disasm examples/main.lull
 cargo run -p lull-cli -- repl
+cargo run -p lull-cli -- --version
 ```
 
 ### REPL
@@ -89,7 +95,7 @@ The [`editors/vscode-lull`](editors/vscode-lull) folder contains a VS Code exten
 - Extension icon and `.lull` language icon (`assets/lull-icon.*`, copied to `icons/`)
 - The "lull Dark" color theme (selectable from the `Color Theme` list)
 
-See `editors/vscode-lull/README.md` for installation details; quick paths (pick one):
+See `editors/vscode-lull/README.md` for installation details. Release builds attach `lull-0.4.2.vsix` to GitHub Releases; from a source checkout, quick paths (pick one):
 
 ```powershell
 code --install-extension editors/vscode-lull/lull-0.4.2.vsix   # if packaged with vsce
@@ -119,22 +125,28 @@ print("{name} {version} -> {square(9)}")
 Key points:
 
 - **Strings:** escapes `\n`, `\t`, `\r`, `\"`, `\\`, `\{`, `\}`; `{expr}` interpolation inserts the value using `toString` rules, for example `"score: {score}"` or nested `"outer: {"inner {x}"}"`; table literals and braces work inside `{ ... }`. Interpolations are single-line; empty or unterminated interpolations and unescaped `}` are syntax errors.
-- **Variables:** `var` is mutable, `val` is constant; `public`/`global` makes something global and exportable at top level. Type annotations are optional (`Number`, `String`, `Boolean`, `Table`, `Function`, `Class`, `Instance`, `Thread`, `Channel`, `Any`, `Nil`).
+- **Variables:** `var` is mutable, `val` is constant. At file and function scope the default scope is `local`; `local`/`private` and `global`/`public` are alias pairs, and `public`/`global` makes something global and exportable at top level. Type annotations are optional (`Number`, `String`, `Boolean`, `Table`, `Function`, `Class`, `Instance`, `Thread`, `Channel`, `Any`, `Nil`).
 - **Functions / closures:** `function name(...) { ... }`, `function(...) { ... }` and 0-parameter `{ ... }` expressions; captured locals are shared as cells.
-- **Classes:** `class { public var field = ...; public function init(...) { ... } }`; `self`, `public`/`private` access control.
-- **Tables:** `[1, 2, name = "x", ("key") = 3]`; access via `table.name`, `table.(0)`, `table.("0")`, assignment via `table.name = ...`. The `0` (Number) and `"0"` (String) keys are distinct.
-- **Loops:** `while`, `loop(us)`, `repeat { ... } until condition`, `for i = 0, i < n, i++ { ... }`, `for k, v in pairs(table) { ... }` (`pairs` is only used in this special form).
-- **`switch`:** value or condition mode; in condition mode every matching `case` runs, and `break` only exits the innermost `switch`.
+- **Classes:** `class { public var field = ...; public function init(...) { ... } }`; `self` is implicit in methods. Members default to **`private`**; `public` exposes them, and accessing a private member from outside raises `AccessError`.
+- **If and loops:** `if cond [then] { ... } elseif cond [then] { ... } else { ... }`, `while cond [do] { ... }`, `loop(us)`, `repeat { ... } until condition`, `for i = 0, i < n, i++ [do] { ... }`, `for k, v in pairs(table) [do] { ... }` (`pairs` is only used in this special form). `then` after `if`/`elseif` and `do` after `while`/`for`/`for ... in pairs` are optional syntactic sugar with no semantic effect; `elseif` is the keyword for chained branches (`else if` is not valid syntax).
+- **`switch`:** value mode and condition mode are both multi-match by default: every matching `case` runs in order until a `break`. `break` exits only the innermost `switch` (never an enclosing loop). In value mode each case is tested independently with shorthands such as `case >= 5`, `case 7`, or `case 10, 20`; `case == expr` is an accepted alternative spelling of `case expr`.
 - **Error handling:** `try { ... } catch err { ... }`, plus typed/chained clauses such as `catch err: TempExpiredError { ... }`; the `err` table has `kind`, `message`, `line`, and `file` fields.
-- **`temp` quotas:** `temp(reads, writes) var x = ...`; `_` means unlimited. Helper forms: `temp.left(x)`, `temp.set(x, r, w)` (alias `temp.reset(x, r, w)`), `temp.add(x, dr, dw)`, `temp.lock(x)`. Running out of quota raises `TempExpiredError`; invalid usage raises `TempError`.
+- **`temp` quotas:** `temp(reads, writes) var x = ...`; `_` means unlimited. Helper forms: `temp.left(x)`, `temp.set(x, r, w)` (alias `temp.reset(x, r, w)`), `temp.add(x, dr, dw)`, `temp.lock(x)`. Running out of quota raises `TempExpiredError`; invalid usage raises `TempError`. Copying a temp (`var y = x`) or passing it to a function consumes one read and produces an ordinary independent value with no shared quota (writes to `y` or the parameter never affect the original temp). A local temp cannot be captured by a closure (compile-time `RuntimeError`), while a global (`public`/`global`) temp referenced inside functions and closures is quota-checked on every reference. Helper calls do not consume quota.
 - **User-defined class types:** a class value is a valid type annotation (`function f(x: Fighter)`); at runtime an instance of that class is required, otherwise a `TypeError` is raised.
 - **Modules:** `import("file.lull")` (the extension is added automatically); `public`/`global` members are returned as a table, and a module runs once.
-- **Concurrency:** `task.channel()`, `task.spawn(...)`, `task.thread(...)`; threads are managed with `start()`, `join()`, `cancel()`, `status()`.
+- **Concurrency:** `task.channel()`, `task.spawn(...)`, `task.thread(...)`; threads are managed with `start()`, `join()`, `cancel()`, `status()`. `status()` returns `"ready"`, `"running"`, `"done"`, or `"cancelled"` (never `"failed"`): a thread with an uncaught runtime error still enters `"done"`, and `join()` rethrows the stored error once so `try/catch` can catch it.
 - **Built-ins:** `print`, `input`, `toString`, `toNumber`, `typeof`, `error`, `time.clock/os/date/wait/sleep` and methods (`len`, `upper`, `lower`, `trim`, `contains`, `push`, `pop`, `hasKey`, `remove`, `floor`, `ceil`, `abs`, etc.).
 
 ## Embedding in Rust
 
-`crates/lull-core` can be used directly as a library. Working example: [`examples/embed_rust/src/main.rs`](examples/embed_rust/src/main.rs).
+`crates/lull-core` can be used directly as a library. It is not published on crates.io; depend on it with a `path` (local checkout) or `git` dependency:
+
+```toml
+[dependencies]
+lull-core = { path = "../lull/crates/lull-core" }   # or: git = "https://github.com/BayNoob/lull"
+```
+
+Working example: [`examples/embed_rust/src/main.rs`](examples/embed_rust/src/main.rs).
 
 ```powershell
 cargo run -p lull-embed-example
@@ -160,19 +172,32 @@ sandbox: step limit triggered (RuntimeError)
 
 ```text
 crates/lull-core/       Lexer, parser, AST, bytecode compiler, VM, stdlib, Host, task
-crates/lull-cli/        lull command line (run, check, --check, disasm, repl) and StdHost
+crates/lull-cli/        lull command line (run, check, --check, disasm, repl, --version) and StdHost
 examples/main.lull      End-to-end language example (with math_util.lull)
 examples/math_util.lull Example module
 examples/bench.lull     Micro-benchmark script
 examples/embed_rust/    Rust embedding example
 editors/vscode-lull/    VS Code extension (highlighting, diagnostics, run, snippets, theme)
 assets/                 lull icon master (SVG, PNG, multi-resolution ICO)
-scripts/windows/        Per-user .lull file association scripts + double-click runner
-skills/                 Agent workflow and quality standards
+scripts/windows/        Inno Setup installer script, per-user .lull association scripts, double-click runner
+skills/                 AI/agent development workflow and test matrix (project tooling, not a language feature)
+.github/workflows/      CI release workflow (tag-driven Windows setup.exe, portable zip, VSIX)
 SPEC.md                 Language specification (single source of truth)
 ```
 
-## Windows file association and icon
+## Windows install, file association and icon
+
+### Download the release installer
+
+Every `v*` release attaches these Windows artifacts to [GitHub Releases](https://github.com/BayNoob/lull/releases):
+
+- `lull-0.4.2-windows-x64-setup.exe` — per-user Inno Setup installer; no administrator rights required. Installs `lull.exe`, the icon, README, LICENSE, and the double-click runner into `%LOCALAPPDATA%\Programs\lull`, adds that folder to the current user's `PATH` (without duplicating entries) and removes it on uninstall. An enabled-by-default task registers `.lull` files with the lull icon and the pause-on-exit runner; the normal CLI (`lull file.lull`) never pauses. An optional task installs the bundled `lull-0.4.2.vsix` when the `code` command is on `PATH`.
+- `lull-0.4.2-windows-x64.zip` — portable archive containing `lull.exe`, `assets/lull-icon.ico`, `scripts/windows/*`, `README.md`, and `LICENSE`; extract it and run `lull.exe`, or run the bundled association script if desired.
+- `lull-0.4.2.vsix` — VS Code extension package.
+
+Alternatively, build from source with `cargo build --release` and use the manual scripts below.
+
+### Manual scripts (from source)
 
 `scripts/windows/install-lull-windows.ps1` registers `.lull` files for the current user (no admin rights, keys under `HKCU:\Software\Classes`) with the lull icon and double-click runner. The runner opens a console that stays open on exit; the normal CLI (`lull file.lull`) never pauses.
 
@@ -196,13 +221,28 @@ cargo test --workspace
 - `lull-core/src` never uses `println!`/`std::fs`/`std::io::stdin` directly.
 - See [`skills/lull-tests/SKILL.md`](skills/lull-tests/SKILL.md) for the test matrix.
 
-## Micro-benchmark
+## Benchmarks
+
+Micro-benchmark (`examples/bench.lull`):
 
 ```powershell
 cargo run --release -p lull-cli -- run examples/bench.lull
 ```
 
 `examples/bench.lull` compares a 100,000-iteration normal `var` loop with a `temp` loop. Sample release measurements (vary by hardware): normal loop ~0.02 s, `temp` loop ~0.04 s; the normal variable path pays no `temp` or lock cost.
+
+Release benchmark comparison against **CPython 3.10.6** (median of 3 back-to-back runs on Windows 10 Home, AMD Ryzen 5 5600, release build of `lull` 0.4.2; `bench.lull` and `bench.py` from the workspace benchmark suite). All checksums matched between implementations:
+
+| Benchmark | lull 0.4.2 (ms) | CPython 3.10.6 (ms) |
+| --- | ---: | ---: |
+| `arith_loop` (500,000 iterations) | 32.73 | 53.80 |
+| `sieve_100k` (primes up to 100,000) | 21.40 | 31.82 |
+| `fib(28)` (recursive, ~1.03M calls) | 83.59 | 72.65 |
+| `map_churn` (50,000 writes / 2,000 reads) | 15.72 | 13.74 |
+| `class_100k` (10,000 objects, 100,000 calls) | 35.73 | 30.29 |
+| 1T vs 4T scaling (2,000,000 iterations) | 128.34 (1T) vs 45.31 (4T) | — (`bench.py` has no threaded case) |
+
+These numbers are machine- and load-dependent; treat them as a rough snapshot, not a guarantee. The 4-thread case used four isolated VM threads coordinated over a `task.channel()` and produced the same checksum as the single-threaded run.
 
 ## Scope
 

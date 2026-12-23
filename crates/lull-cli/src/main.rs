@@ -1,7 +1,7 @@
 //! `lull` command-line interface.
 //!
 //! `lull check <file.lull>`, `lull --check <file.lull>`, `lull disasm <file.lull>`,
-//! `lull run <file.lull>` (with `StdHost`) and `lull repl`.
+//! `lull run <file.lull>` (with `StdHost`), `lull repl`, and `lull --version` / `lull -V`.
 
 mod host;
 mod repl;
@@ -12,7 +12,9 @@ use std::sync::Arc;
 use host::StdHost;
 use lull_core::Engine;
 
-const USAGE: &str = "Usage: lull <command> <file.lull>\nCommands: check, --check, run, repl, disasm";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const USAGE: &str =
+    "Usage: lull <command> <file.lull>\nCommands: check, --check, run, repl, disasm, --version (-V)";
 
 fn usage_error() -> ExitCode {
     eprintln!("{}", USAGE);
@@ -43,6 +45,13 @@ fn main() -> ExitCode {
     };
 
     match cmd.as_str() {
+        "--version" | "-V" => {
+            if args.len() != 1 {
+                return usage_error();
+            }
+            println!("lull {}", VERSION);
+            ExitCode::SUCCESS
+        }
         "check" => {
             if args.len() != 2 {
                 return usage_error();

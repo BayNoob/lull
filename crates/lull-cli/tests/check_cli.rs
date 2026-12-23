@@ -61,6 +61,23 @@ fn stderr(out: &Output) -> String {
 }
 
 #[test]
+fn version_flags_print_name_and_crate_version_exit_zero() {
+    let expected = format!("lull {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V"] {
+        let out = run(&[flag]);
+        assert_eq!(code(&out), 0, "{} stderr: {}", flag, stderr(&out));
+        assert_eq!(stdout(&out), expected, "{} stdout", flag);
+        assert!(stderr(&out).is_empty(), "{} stderr: {}", flag, stderr(&out));
+    }
+    for args in [&["--version", "extra"][..], &["-V", "extra"][..]] {
+        let out = run(args);
+        assert_eq!(code(&out), 2, "usage error expected for {:?}", args);
+        assert!(stdout(&out).is_empty(), "stdout: {}", stdout(&out));
+        assert!(stderr(&out).contains("Usage"), "stderr: {}", stderr(&out));
+    }
+}
+
+#[test]
 fn check_valid_file_exit_zero_and_ok() {
     let f = write_temp_file("valid", "var x = 1 + 2\nprint(x)\n");
     let out = run(&["check", f.to_str().unwrap()]);

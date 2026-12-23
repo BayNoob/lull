@@ -24,6 +24,7 @@
       <span>lull</span>
     </a>
     <div class="topbar-actions">
+      <a class="topbar-link" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases</a>
       <a class="topbar-link" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
       <button class="icon-btn" id="themeToggle" type="button" aria-label="Toggle color theme" title="Toggle theme">
         <span class="theme-icon" aria-hidden="true">◐</span>
@@ -49,7 +50,7 @@
         <a href="#control-flow">Control flow</a>
         <a href="#functions">Functions &amp; closures</a>
         <a href="#classes">Classes</a>
-        <a href="#temp">temp quotas</a>
+        <a href="#temp"><code>temp</code> quotas</a>
         <a href="#errors">Error handling</a>
         <a href="#modules">Modules</a>
         <a href="#concurrency">Concurrency</a>
@@ -58,10 +59,18 @@
         <p class="nav-title">Beyond the language</p>
         <a href="#embedding">Rust embedding</a>
         <a href="#examples">Examples</a>
+
+        <p class="nav-title">Tooling</p>
+        <a href="#tooling">VS Code extension</a>
+        <a href="#windows">Windows installer</a>
+        <a class="nav-ext" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases &amp; downloads <span aria-hidden="true">↗</span></a>
+
+        <p class="nav-title">Project</p>
         <a href="#roadmap">Status &amp; roadmap</a>
       </nav>
       <div class="sidebar-footer">
         <a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">Language specification ↗</a>
+        <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases &amp; downloads ↗</a>
         <a href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">Source on GitHub ↗</a>
       </div>
     </aside>
@@ -69,19 +78,24 @@
     <main id="content">
       <section class="hero" id="top">
         <div class="hero-inner">
-          <img class="hero-logo" src="assets/lull-icon.svg" width="132" height="132" alt="lull logo: a white ribbon letter l with an orbital ring and sparkle">
-          <p class="eyebrow">v0.1 · Rust bytecode VM · std only</p>
+          <img class="hero-logo" src="assets/lull-icon.svg" width="80" height="80" alt="lull logo: a white ribbon letter l with an orbital ring and sparkle">
+          <p class="eyebrow"><a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">v0.4.2</a> · Rust bytecode VM · std only</p>
           <h1>Quiet syntax.<br><span class="grad">Zero noise.</span></h1>
           <p class="lead">lull is a small scripting language built on a bytecode compiler, stack VM, and embeddable core engine. It gives you classes, closures, quotas, and isolated tasks with a compact, readable syntax — and a runtime you can embed in Rust.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#quickstart">Get started</a>
+            <a class="btn btn-ghost btn-download" href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Download</a>
             <a class="btn btn-ghost" href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">View on GitHub</a>
           </div>
           <div class="hero-code">
-            <div class="hero-code-bar"><span></span><span></span><span></span></div>
-            <pre><code class="language-lull" data-nocopy>var name = "lull"
-var score = 42
-print("{name}: {score} — {(score &gt; 10) ? "ready" : "waiting"}")</code></pre>
+            <div class="hero-code-bar">
+              <span class="hero-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="hero-code-name">main.lull</span>
+              <button class="copy-btn hero-copy-btn" type="button" data-copy-target="heroCode" aria-label="Copy code">Copy</button>
+            </div>
+            <pre><code id="heroCode" class="language-lull" data-nocopy><span class="tok-kw">var</span> <span class="tok-var">name</span> = <span class="tok-str">"lull"</span>
+<span class="tok-kw">var</span> <span class="tok-var">score</span> = <span class="tok-num">42</span>
+<span class="tok-fn">print</span>(<span class="tok-str">"</span><span class="tok-interp">{</span><span class="tok-var">name</span><span class="tok-interp">}</span><span class="tok-str">: </span><span class="tok-interp">{</span><span class="tok-var">score</span><span class="tok-interp">}</span><span class="tok-str"> — </span><span class="tok-interp">{</span>(<span class="tok-var">score</span> <span class="tok-op">&gt;</span> <span class="tok-num">10</span>) <span class="tok-op">?</span> <span class="tok-str">"ready"</span> <span class="tok-op">:</span> <span class="tok-str">"waiting"</span><span class="tok-interp">}</span><span class="tok-str">"</span>)</code></pre>
           </div>
         </div>
       </section>
@@ -145,6 +159,7 @@ val Player = class {
 function greet(p: Player): String {
     return "hi " + p.name
 }</code></pre>
+        <p>At file and function scope the default scope is <code>local</code>; <code>local</code>/<code>private</code> and <code>global</code>/<code>public</code> are alias pairs. In a class body, members default to <strong>private</strong>; write <code>public</code> to expose them.</p>
         <p>Built-in types: <code>Number</code>, <code>String</code>, <code>Boolean</code>, <code>Table</code>, <code>Function</code>, <code>Class</code>, <code>Instance</code>, <code>Thread</code>, <code>Channel</code>, <code>Any</code>, and <code>Nil</code>. <code>typeof(x)</code> returns the type name.</p>
       </section>
 
@@ -189,8 +204,16 @@ print(data.("len"))    # raw key; data.len() calls the method</code></pre>
 
       <section id="control-flow">
         <h2>Control flow</h2>
-        <p>lull keeps familiar forms and makes <code>switch</code> multi-match: every matching <code>case</code> runs in order until a <code>break</code>. Inside a <code>case</code>, <code>break</code> exits only that <code>switch</code>.</p>
-        <pre><code class="language-lull">var score = 12
+        <p>lull keeps familiar forms and makes <code>switch</code> multi-match in <strong>both</strong> value mode (<code>switch value { ... }</code>) and condition mode (<code>switch { ... }</code>): every matching <code>case</code> runs in order until a <code>break</code>. Inside a <code>case</code>, <code>break</code> exits only the innermost <code>switch</code>, never an enclosing loop.</p>
+        <pre><code class="language-lull">var level = 12
+
+switch level {
+    case &gt;= 10 { print("high") }             # runs
+    case 12    { print("exactly 12"); break }
+    case 12, 13 { print("not reached") }
+}
+
+var score = 12
 
 switch {
     case score &gt; 5  { print("above 5") }
@@ -219,6 +242,7 @@ loop(500) {          # optional delay in microseconds
     break
 }</code></pre>
         <p>Also available: <code>if</code> / <code>elseif</code> / <code>else</code>, ternaries (<code>cond ? a : b</code>), short-circuit <code>and</code> / <code>or</code>, and <code>break</code> / <code>continue</code> for loops.</p>
+        <p><strong>Sugar and keywords:</strong> <code>then</code> after <code>if</code>/<code>elseif</code> and <code>do</code> after <code>while</code>/<code>for</code>/<code>for ... in pairs</code> are optional syntactic sugar with no semantic effect. <code>elseif</code> is the keyword for chained branches (<code>else if</code> is not valid).</p>
       </section>
 
       <section id="functions">
@@ -290,6 +314,7 @@ try {
 temp.reset(key, 2, 1)        # alias of temp.set
 print(key)                   # revived</code></pre>
         <p>Helpers are compiler special forms and do not consume quota: <code>temp.left(x)</code>, <code>temp.set(x, r, w)</code> / <code>temp.reset(x, r, w)</code>, <code>temp.add(x, dr, dw)</code>, and <code>temp.lock(x)</code>. Invalid usage raises <code>TempError</code>.</p>
+        <p><strong>Copies and closures:</strong> copying a temp (<code>var copy = key</code>) or passing it to a function consumes one read and yields an ordinary independent value with no shared quota; writes to the copy or parameter never affect the original temp. A local temp cannot be captured by a function or closure (compile-time <code>RuntimeError</code>), while a global (<code>public</code>/<code>global</code>) temp referenced inside functions and closures is quota-checked on every reference.</p>
       </section>
 
       <section id="errors">
@@ -333,6 +358,7 @@ t.join()
 print(msg)           # channel-ok
 print(t.status())    # done</code></pre>
         <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, and <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"cancelled"</code>). Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>. Cancellation is cooperative and checked at safe points.</p>
+        <p>A thread that ends with an uncaught runtime error still reports <code>"done"</code> (it never reports <code>"failed"</code>). <code>.join()</code> rethrows the stored error once so <code>try/catch</code> can handle it; a later <code>.join()</code> returns <code>nil</code>.</p>
       </section>
 
       <section id="stdlib">
@@ -364,16 +390,22 @@ print(t.status())    # done</code></pre>
               <tr><td><code>lull --check &lt;file.lull&gt;</code></td><td>Adds bytecode compilation without executing; prints <code>OK &lt;file&gt;</code> or <code>Kind: message (line:col)</code>. Used by the VS Code extension.</td></tr>
               <tr><td><code>lull disasm &lt;file.lull&gt;</code></td><td>Prints readable bytecode with opcode indices, mnemonics, operands, and lines.</td></tr>
               <tr><td><code>lull repl</code></td><td>Interactive session with a persistent global environment; declarations survive, last non-nil expression prints.</td></tr>
+              <tr><td><code>lull --version</code>, <code>lull -V</code></td><td>Prints <code>lull 0.4.2</code> and exits with code <code>0</code>.</td></tr>
             </tbody>
           </table>
         </div>
+        <p><code>lull check</code> and <code>lull --check</code> both exist on purpose: <code>check</code> is the lightweight syntax and <code>temp</code> pre-check, while <code>--check</code> also compiles to bytecode without executing so editors and CI catch compiler-only errors. Exit codes: <code>0</code> success, <code>1</code> file/compile/runtime error, <code>2</code> usage error.</p>
       </section>
 
       <section id="embedding">
         <h2>Rust embedding</h2>
-        <p>Add <code>lull-core</code> to your Rust project, implement <code>Host</code>, and call into the engine. You can register typed Rust functions, raw natives, and a step limit for sandboxed execution.</p>
+        <p>Add <code>lull-core</code> to your Rust project, implement <code>Host</code>, and call into the engine. You can register typed Rust functions, raw natives, and a step limit for sandboxed execution. <code>lull-core</code> is not published on crates.io; depend on it with a <code>path</code> or <code>git</code> dependency:</p>
+        <pre><code class="language-toml">[dependencies]
+lull-core = { path = "../lull/crates/lull-core" }
+# or track the repository directly:
+# lull-core = { git = "https://github.com/BayNoob/lull" }</code></pre>
         <pre><code class="language-rust">use std::sync::Arc;
-use lull_core::{Engine, ErrorKind, Host, NativeCtx, Value};
+use lull_core::{Engine, ErrorKind, Host, LullError, NativeCtx, Value};
 
 struct SandboxHost;
 
@@ -386,7 +418,16 @@ fn main() {
     let mut engine = Engine::new(Arc::new(SandboxHost));
     engine.register_fn("square", |x: f64| x * x);
     engine.register_native("sum", |_ctx: &amp;mut NativeCtx, args: &amp;[Value]| {
-        let total = args.iter().filter_map(|v| v.as_number()).sum();
+        let mut total = 0.0;
+        for a in args {
+            let Some(n) = a.as_number() else {
+                return Err(LullError::new(
+                    ErrorKind::TypeError,
+                    "sum accepts only Number values",
+                ));
+            };
+            total += n;
+        }
         Ok(Value::Number(total))
     });
 
@@ -411,9 +452,40 @@ fn main() {
         </ul>
       </section>
 
+      <section id="tooling">
+        <h2>VS Code extension</h2>
+        <p>The <a href="https://github.com/BayNoob/lull/tree/main/editors/vscode-lull" target="_blank" rel="noopener"><code>editors/vscode-lull</code></a> folder contains a VS Code extension for <code>.lull</code> files (extension id <code>lull-lang.lull</code>):</p>
+        <ul>
+          <li><strong>Syntax highlighting</strong> for comments, strings with <code>{expr}</code> interpolation, numbers, keywords, types, user-defined type annotations, <code>temp.*</code>/<code>time.*</code>/<code>task.*</code>, functions, and operators.</li>
+          <li><strong>Autocomplete and hover docs:</strong> keywords, built-in types and functions with signatures, dot members (<code>time.</code>, <code>task.</code>, <code>temp.</code>, <code>self.</code>), and declarations in the current document.</li>
+          <li><strong>Diagnostics and quick fixes:</strong> runs <code>lull --check</code> on open, while typing (debounced), and on save; quick fixes for <code>case ==</code> in condition mode and unknown type annotations.</li>
+          <li><strong>Run command:</strong> <code>lull: Run lull File</code> (editor title Run button, Command Palette, <code>Ctrl+Alt+R</code>) saves the file and runs it in an integrated terminal named <code>lull</code>.</li>
+          <li><strong>Snippets</strong> for functions, classes, control flow, <code>switch</code>, <code>try/catch</code>, <code>task.thread</code>, and <code>temp</code>, plus the optional <strong>lull Dark</strong> color theme.</li>
+        </ul>
+        <p>Install the <code>lull-0.4.2.vsix</code> from <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <pre><code class="language-powershell">code --install-extension lull-0.4.2.vsix</code></pre>
+        <p>From a source checkout, package it yourself with <code>npx @vscode/vsce package --allow-missing-repository</code> inside <code>editors/vscode-lull</code>, then run <code>Developer: Reload Window</code> in VS Code. Set <code>lull.executablePath</code> if <code>lull</code> is not on your <code>PATH</code>. Autocomplete, hover, diagnostics, and quick fixes are implemented in the extension itself, not as a language server.</p>
+      </section>
+
+      <section id="windows">
+        <h2>Windows installer</h2>
+        <p>Every <code>v*</code> release attaches three Windows artifacts to <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <ul>
+          <li><code>lull-0.4.2-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.4.2.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
+          <li><code>lull-0.4.2-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
+          <li><code>lull-0.4.2.vsix</code> — VS Code extension package.</li>
+        </ul>
+        <p>Prefer a source checkout? Build with <code>cargo build --release</code>, then optionally register the per-user <code>.lull</code> association with the manual scripts (no admin rights; keys live under <code>HKCU:\Software\Classes</code>):</p>
+        <pre><code class="language-powershell">cargo build --release
+powershell -ExecutionPolicy Bypass -File scripts\windows\install-lull-windows.ps1
+# undo later:
+powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall-lull-windows.ps1</code></pre>
+        <p>Double-clicking a <code>.lull</code> file runs <code>scripts/windows/lull-run.cmd</code>, which keeps the console open after the program exits. The <code>.ico</code> is registered as the file icon; the <code>lull.exe</code> binary itself does not embed an icon in this release.</p>
+      </section>
+
       <section id="roadmap">
         <h2>Status &amp; roadmap</h2>
-        <p>The v0.1 scope is complete: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
+        <p>Release <strong>0.4.2</strong> implements the full language specification <strong>v0.1</strong>: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
         <p>Planned for later versions (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
         <ul>
           <li>Cranelift JIT / native binary compilation</li>
@@ -430,6 +502,8 @@ fn main() {
         <span>lull — Quiet syntax. Zero noise.</span>
         <span class="dot">·</span>
         <a href="https://github.com/BayNoob/lull" target="_blank" rel="noopener">GitHub</a>
+        <span class="dot">·</span>
+        <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">Releases</a>
         <span class="dot">·</span>
         <a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">Spec</a>
       </footer>

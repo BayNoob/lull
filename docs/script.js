@@ -111,17 +111,9 @@
     return ok;
   }
 
-  document.querySelectorAll("main pre").forEach(function (pre) {
-    if (pre.hasAttribute("data-nocopy") || pre.querySelector("[data-nocopy]")) return;
-    const code = pre.querySelector("code") || pre;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "copy-btn";
-    button.textContent = "Copy";
-    button.setAttribute("aria-label", "Copy code");
+  function bindCopyButton(button, getText) {
     button.addEventListener("click", async function () {
-      const text = code.textContent.trimEnd();
-      const ok = await copyText(text);
+      const ok = await copyText(getText());
       if (ok) {
         button.textContent = "Copied";
         button.classList.add("copied");
@@ -136,7 +128,28 @@
         }, 1600);
       }
     });
+  }
+
+  document.querySelectorAll("main pre").forEach(function (pre) {
+    if (pre.hasAttribute("data-nocopy") || pre.querySelector("[data-nocopy]")) return;
+    const code = pre.querySelector("code") || pre;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "copy-btn";
+    button.textContent = "Copy";
+    button.setAttribute("aria-label", "Copy code");
+    bindCopyButton(button, function () {
+      return code.textContent.trimEnd();
+    });
     pre.appendChild(button);
+  });
+
+  document.querySelectorAll("[data-copy-target]").forEach(function (button) {
+    const target = document.getElementById(button.getAttribute("data-copy-target"));
+    if (!target) return;
+    bindCopyButton(button, function () {
+      return target.textContent.trimEnd();
+    });
   });
 
   // ---- Active section highlighting ----

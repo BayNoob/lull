@@ -2,7 +2,7 @@
 
 - **Language / Extension:** `lull` / `.lull`
 - **Slogan:** *Quiet syntax. Zero noise.*
-- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`
+- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`, `lull --version` / `lull -V` (prints `lull 0.4.2`)
 - **Runtime Architecture:** Cargo Workspace — `crates/lull-core` (embeddable library + bytecode VM) and `crates/lull-cli` (standalone CLI + `StdHost`).
 
 ---
@@ -95,7 +95,7 @@ temp(_, 2) var writeOnly: String = "A" # unlimited reads
 
 ### `temp` interaction rules
 - **Initialization:** `temp(r, w) var x = init` sets the allowance; writing the initial value does not consume quota.
-- **Copy:** `var y = x` reads `x` once (1 read consumed); `y` is an ordinary independent variable, not a temp view.
+- **Copy:** `var y = x` reads `x` once (1 read consumed); `y` is an ordinary independent variable with no quota of its own, not a temp view. Writes to `y` never consume or modify `x`'s quota.
 - **Argument passing:** evaluating `f(x)` reads `x` once at the call site; the callee receives an ordinary copied parameter that does not share quota with `x`. Writes to the parameter never affect the caller's temp.
 - **Closure capture:** a local temp cannot be captured by a nested function/closure (compile-time `RuntimeError`). A global (`public`/`global`) temp may be referenced inside functions and closures; every reference consumes that global temp's quota.
 - **Helpers:** `temp.left` / `temp.set` / `temp.reset` / `temp.add` / `temp.lock` are compiler special forms and do not consume quota themselves.
@@ -155,7 +155,7 @@ data.name = "lull 0.1"
 - A `{ ... }` in expression position (`var f = { ... }`, `task.spawn({ ... })`, `[{ ... }]`) is parsed as a **0-parameter anonymous function (closure)**.
 - Parameterized anonymous function: `function(a: Number, b: Number): Number { return a + b }`.
 - Named function: `[local|private|global|public] function Name(a: Number, b: Number = 0): Number { ... }`.
-- `then` and `do` are optional.
+- `then` (after `if`/`elseif`) and `do` (after `while`/`for`/`for ... in pairs`) are optional syntax-sugar keywords with no semantic effect. `elseif` is the keyword for chained branches; `else if` is not accepted (write `elseif`).
 
 ---
 
@@ -208,6 +208,7 @@ var p = Player("BayNoob", 100)   # no 'new'
 - `for i = 0, i < 10, i++ [do] { ... }` — 3 parts separated by commas; `i` is local to the loop (optional `: Type` supported).
 - `for key, value in pairs(tbl) [do] { ... }` — first the 0-based numeric keys in ascending order, then the remaining keys in insertion order.
 - `break` and `continue`: target the innermost loop (or, for `break` inside a `switch`, only the `switch`).
+- **Optional keywords:** `then` after `if`/`elseif` and `do` after `while`/`for`/`for ... in pairs` are optional syntax sugar with no semantic effect. `elseif` is the keyword for chained branches; `else if` is not accepted (write `elseif`).
 
 ---
 
@@ -275,7 +276,7 @@ try {
 - **`pairs`:** Only the special form `for k, v in pairs(tbl)` exists. Calling `pairs(tbl)` on its own is an error (`ValueError`), and a non-`Table` argument raises `TypeError`. A key snapshot is taken at loop entry: first the 0-based numeric keys in ascending order, then the other keys in insertion order.
 - **`print`:** `print(a, b, ...)` joins its arguments with a single space (`" "`) and writes one line; `print()` prints an empty line; a `Number` with an integer value is printed without `.0`. Returns `nil`.
 - **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.1. `not` precedence behaves as `(not a) == b`.
-- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"`. Conceptually, a finished thread is *completed* or *failed*; both are reported as `"done"`, and failure is surfaced when `join()` rethrows the stored error. Cancellation is reported as `"cancelled"`.
+- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"` (it never returns `"failed"`). Conceptually, a finished thread is *completed* or *failed*; both are reported as `"done"`, and failure is surfaced when `join()` rethrows the stored error exactly once (a later `join()` returns `nil`). Cancellation is reported as `"cancelled"`.
   - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done` (success) or `cancelled` it is a no-op returning `nil`.
   - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`cancelled` it is a no-op.
   - `start()` -> works only in the `"ready"` state; otherwise `RuntimeError`.
@@ -285,4 +286,4 @@ try {
 - Cranelift JIT / native binary compiler
 - Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.1 architecture is left ready for this
 - Dynamic Rust `cdylib` plugin loader (`import("lib.dll")`)
-- Class inheritance (`class(Parent)`), LSP / VS Code extension, and `fs`/`json`/`http` stdlib.
+- Class inheritance (`class(Parent)`), full LSP integration (the basic VS Code extension already exists), and `fs`/`json`/`http` stdlib.
