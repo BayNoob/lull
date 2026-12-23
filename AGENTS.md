@@ -10,7 +10,7 @@ The single source of truth is **`SPEC.md`**.
 - Do not write a tree-walking interpreter — build a **bytecode compiler + stack VM** directly.
 - Do not use `println!`, `std::fs`, `std::io::stdin` or a global variable lock (`Mutex`) directly inside `crates/lull-core`; all external I/O goes through the `Host` trait.
 - Do not use a global `Arc<Mutex<...>>` for every variable access; `task` runs with an isolated VM + `Channel`.
-- Do not move on to the next phase while `cargo test` is red; do not add unnecessary dependencies (crates) — complete v0.1 with only `std` if possible.
+- Do not move on to the next phase while `cargo test` is red; do not add unnecessary dependencies (crates) — complete v0.4.3 with only `std` if possible.
 
 ## Mandatory Skill Files (Read the Relevant One Before Every Task)
 - Lexer / parser / AST / token work: `skills/lull-parser/SKILL.md`

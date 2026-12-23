@@ -207,8 +207,16 @@ fn val_upvalue_update_is_mutability_error() {
 fn temp_captured_by_closure_is_rejected() {
     let src = "temp(2, 0) var t = 1\nvar f = { return t }\nf()";
     let e = run_err(src);
-    assert_kind(&e, ErrorKind::RuntimeError, src);
+    assert_kind(&e, ErrorKind::TempError, src);
+    assert_eq!(e.line, Some(2), "line");
+    assert_eq!(e.col, Some(18), "col");
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "file");
     assert!(e.message.contains("temp"), "message: {}", e.message);
+    assert!(
+        e.message.contains("declared at line 1"),
+        "message: {}",
+        e.message
+    );
 }
 
 // ----------------------------------------------------------------------
@@ -371,7 +379,7 @@ fn typed_return_mismatch_is_type_error() {
 
 #[test]
 fn typed_return_implicit_nil_is_type_error_when_annotated() {
-    // Without an explicit return, the implicit `return nil` is not type-checked (v0.1 decision:
+    // Without an explicit return, the implicit `return nil` is not type-checked (v0.4.3 decision:
     // the check is only performed on an explicit `return expr`).
     let (v, _) = run_ok("function f(): Number { }\nreturn typeof(f())");
     assert_eq!(v.to_display_string(), "nil");
@@ -509,8 +517,16 @@ function outer() {
 return outer()
 "#;
     let e = run_err(src);
-    assert_kind(&e, ErrorKind::RuntimeError, src);
+    assert_kind(&e, ErrorKind::TempError, src);
+    assert_eq!(e.line, Some(5), "line");
+    assert_eq!(e.col, Some(26), "col");
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "file");
     assert!(e.message.contains("temp"), "message: {}", e.message);
+    assert!(
+        e.message.contains("declared at line 2"),
+        "message: {}",
+        e.message
+    );
 }
 
 #[test]

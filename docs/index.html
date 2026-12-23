@@ -79,7 +79,7 @@
       <section class="hero" id="top">
         <div class="hero-inner">
           <img class="hero-logo" src="assets/lull-icon.svg" width="80" height="80" alt="lull logo: a white ribbon letter l with an orbital ring and sparkle">
-          <p class="eyebrow"><a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">v0.4.2</a> · Rust bytecode VM · std only</p>
+          <p class="eyebrow"><a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">v0.4.3</a> · Rust bytecode VM · std only</p>
           <h1>Quiet syntax.<br><span class="grad">Zero noise.</span></h1>
           <p class="lead">lull is a small scripting language built on a bytecode compiler, stack VM, and embeddable core engine. It gives you classes, closures, quotas, and isolated tasks with a compact, readable syntax — and a runtime you can embed in Rust.</p>
           <div class="hero-actions">
@@ -314,7 +314,7 @@ try {
 temp.reset(key, 2, 1)        # alias of temp.set
 print(key)                   # revived</code></pre>
         <p>Helpers are compiler special forms and do not consume quota: <code>temp.left(x)</code>, <code>temp.set(x, r, w)</code> / <code>temp.reset(x, r, w)</code>, <code>temp.add(x, dr, dw)</code>, and <code>temp.lock(x)</code>. Invalid usage raises <code>TempError</code>.</p>
-        <p><strong>Copies and closures:</strong> copying a temp (<code>var copy = key</code>) or passing it to a function consumes one read and yields an ordinary independent value with no shared quota; writes to the copy or parameter never affect the original temp. A local temp cannot be captured by a function or closure (compile-time <code>RuntimeError</code>), while a global (<code>public</code>/<code>global</code>) temp referenced inside functions and closures is quota-checked on every reference.</p>
+        <p><strong>Copies and closures:</strong> copying a temp (<code>var copy = key</code>) or passing it to a function consumes one read and yields an ordinary independent value with no shared quota; writes to the copy or parameter never affect the original temp. For example, 3 reads left becomes 2 after <code>var copy = key</code> and then 1 after <code>fn(key)</code>. A local temp cannot be captured by a function or closure (compile-time <code>TempError</code> at the capture site, with the declaration line in the message), while a global (<code>public</code>/<code>global</code>) temp referenced inside functions and closures is quota-checked on every reference.</p>
       </section>
 
       <section id="errors">
@@ -345,7 +345,7 @@ public function add(a: Number, b: Number): Number {
 
       <section id="concurrency">
         <h2>Concurrency</h2>
-        <p><code>task.spawn</code> and <code>task.thread</code> start a new lightweight VM with copied arguments and shared <code>Host</code>. Threads talk through channels instead of sharing mutable globals.</p>
+        <p><code>task.thread</code> and <code>task.spawn</code> create a new lightweight VM with copied arguments and shared <code>Host</code>. <code>task.thread(fn, ...)</code> returns a <code>"ready"</code> handle that must be started with <code>.start()</code>; <code>task.spawn(fn, ...)</code> starts the worker automatically before returning the handle, so the worker may be running or even finished by the time you check it. Threads talk through channels instead of sharing mutable globals.</p>
         <pre><code class="language-lull">var ch = task.channel()
 var t = task.thread(function(channel) {
     time.wait(0.02)
@@ -356,8 +356,15 @@ t.start()
 var msg = ch.recv()
 t.join()
 print(msg)           # channel-ok
-print(t.status())    # done</code></pre>
-        <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, and <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"cancelled"</code>). Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>. Cancellation is cooperative and checked at safe points.</p>
+print(t.status())    # done
+
+var autoCh = task.channel()
+var a = task.spawn(function(channel) {
+    channel.send("auto")
+}, autoCh)
+print(autoCh.recv()) # auto (no .start() needed)
+a.join()</code></pre>
+        <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, and <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"cancelled"</code>). Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>; <code>.tryRecv()</code> is non-blocking and returns <code>nil</code> when the channel is empty or the queued value when non-empty. Cancellation is cooperative and checked at safe points.</p>
         <p>A thread that ends with an uncaught runtime error still reports <code>"done"</code> (it never reports <code>"failed"</code>). <code>.join()</code> rethrows the stored error once so <code>try/catch</code> can handle it; a later <code>.join()</code> returns <code>nil</code>.</p>
       </section>
 
@@ -365,7 +372,7 @@ print(t.status())    # done</code></pre>
         <h2>Standard library</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Area</th><th>Available in v0.1</th></tr></thead>
+            <thead><tr><th>Area</th><th>Available in v0.4.3</th></tr></thead>
             <tbody>
               <tr><td>General</td><td><code>print(...)</code>, <code>input(prompt?)</code>, <code>pairs(tbl)</code>, <code>len(x)</code>, <code>typeof(x)</code>, <code>toString(x)</code>, <code>toNumber(x)</code>, <code>error(msg)</code></td></tr>
               <tr><td>String</td><td><code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code></td></tr>
@@ -390,7 +397,7 @@ print(t.status())    # done</code></pre>
               <tr><td><code>lull --check &lt;file.lull&gt;</code></td><td>Adds bytecode compilation without executing; prints <code>OK &lt;file&gt;</code> or <code>Kind: message (line:col)</code>. Used by the VS Code extension.</td></tr>
               <tr><td><code>lull disasm &lt;file.lull&gt;</code></td><td>Prints readable bytecode with opcode indices, mnemonics, operands, and lines.</td></tr>
               <tr><td><code>lull repl</code></td><td>Interactive session with a persistent global environment; declarations survive, last non-nil expression prints.</td></tr>
-              <tr><td><code>lull --version</code>, <code>lull -V</code></td><td>Prints <code>lull 0.4.2</code> and exits with code <code>0</code>.</td></tr>
+              <tr><td><code>lull --version</code>, <code>lull -V</code></td><td>Prints <code>lull 0.4.3</code> and exits with code <code>0</code>.</td></tr>
             </tbody>
           </table>
         </div>
@@ -462,8 +469,8 @@ fn main() {
           <li><strong>Run command:</strong> <code>lull: Run lull File</code> (editor title Run button, Command Palette, <code>Ctrl+Alt+R</code>) saves the file and runs it in an integrated terminal named <code>lull</code>.</li>
           <li><strong>Snippets</strong> for functions, classes, control flow, <code>switch</code>, <code>try/catch</code>, <code>task.thread</code>, and <code>temp</code>, plus the optional <strong>lull Dark</strong> color theme.</li>
         </ul>
-        <p>Install the <code>lull-0.4.2.vsix</code> from <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
-        <pre><code class="language-powershell">code --install-extension lull-0.4.2.vsix</code></pre>
+        <p>Install the <code>lull-0.4.3.vsix</code> from <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <pre><code class="language-powershell">code --install-extension lull-0.4.3.vsix</code></pre>
         <p>From a source checkout, package it yourself with <code>npx @vscode/vsce package --allow-missing-repository</code> inside <code>editors/vscode-lull</code>, then run <code>Developer: Reload Window</code> in VS Code. Set <code>lull.executablePath</code> if <code>lull</code> is not on your <code>PATH</code>. Autocomplete, hover, diagnostics, and quick fixes are implemented in the extension itself, not as a language server.</p>
       </section>
 
@@ -471,9 +478,9 @@ fn main() {
         <h2>Windows installer</h2>
         <p>Every <code>v*</code> release attaches three Windows artifacts to <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
         <ul>
-          <li><code>lull-0.4.2-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.4.2.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
-          <li><code>lull-0.4.2-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
-          <li><code>lull-0.4.2.vsix</code> — VS Code extension package.</li>
+          <li><code>lull-0.4.3-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.4.3.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
+          <li><code>lull-0.4.3-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
+          <li><code>lull-0.4.3.vsix</code> — VS Code extension package.</li>
         </ul>
         <p>Prefer a source checkout? Build with <code>cargo build --release</code>, then optionally register the per-user <code>.lull</code> association with the manual scripts (no admin rights; keys live under <code>HKCU:\Software\Classes</code>):</p>
         <pre><code class="language-powershell">cargo build --release
@@ -485,8 +492,8 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall-lull-windows.
 
       <section id="roadmap">
         <h2>Status &amp; roadmap</h2>
-        <p>Release <strong>0.4.2</strong> implements the full language specification <strong>v0.1</strong>: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
-        <p>Planned for later versions (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
+        <p>Release <strong>0.4.3</strong> implements the full language specification <strong>v0.4.3</strong>: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
+        <p>Planned for <strong>v0.5+</strong> (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
         <ul>
           <li>Cranelift JIT / native binary compilation</li>
           <li>Typed, unboxed fast opcode dispatch (<code>ADD_NUM</code>, …)</li>

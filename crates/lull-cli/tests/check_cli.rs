@@ -308,7 +308,7 @@ fn run_examples_main_end_to_end() {
         "Double: 10",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.1",
+        "Done\t\"lull\"\\v0.4.3",
     ] {
         assert!(text.contains(expected), "expected line missing: {:?}\nstdout:\n{}", expected, text);
     }

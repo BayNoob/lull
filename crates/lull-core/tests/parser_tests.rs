@@ -1419,7 +1419,7 @@ fn class_members_default_to_private() {
 #[test]
 fn class_inheritance_is_syntax_error() {
     let e = assert_syntax_err("var C = class(Parent) { }");
-    assert!(e.message.contains("Inheritance") || e.message.contains("v0.1"), "message: {}", e.message);
+    assert!(e.message.contains("Inheritance") || e.message.contains("v0.4.3"), "message: {}", e.message);
     assert_syntax_err("var C = class (Parent) { }");
 }
 

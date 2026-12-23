@@ -5,13 +5,13 @@
 ; Build from the repository root:
 ;   ISCC.exe scripts\windows\lull-setup.iss
 ; Optional override:
-;   ISCC.exe /DMyAppVersion=0.4.2 scripts\windows\lull-setup.iss
+;   ISCC.exe /DMyAppVersion=0.4.3 scripts\windows\lull-setup.iss
 ;
 ; The release workflow packages lull-<version>.vsix before invoking ISCC so the
 ; optional VS Code task can install the bundled extension.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.4.2"
+  #define MyAppVersion "0.4.3"
 #endif
 
 #define MyAppName "lull"

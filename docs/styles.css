@@ -16,12 +16,12 @@
   --code-border: rgba(165, 180, 252, 0.14);
   --inline-code-bg: rgba(139, 123, 255, 0.14);
   --inline-code-text: #d9d6ff;
-  --tok-kw: #c4a1ff;
-  --tok-str: #5eead4;
-  --tok-num: #fbbf24;
-  --tok-fn: #93c5fd;
+  --tok-kw: #d8b4fe;
+  --tok-str: #6ee7d8;
+  --tok-num: #fcd34d;
+  --tok-fn: #7dd3fc;
   --tok-var: #f5f3ff;
-  --tok-op: #f472b6;
+  --tok-op: #fb7185;
   --tok-interp: #c4b5fd;
   --topbar-bg: rgba(9, 7, 27, 0.78);
   --sidebar-bg: rgba(12, 10, 34, 0.75);
@@ -221,11 +221,15 @@ a:hover {
 
 .nav-title {
   margin: 18px 12px 6px;
-  color: var(--muted-strong);
+  color: var(--accent-2);
   font-size: 0.68rem;
-  font-weight: 750;
+  font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
+}
+
+[data-theme="light"] .nav-title {
+  color: var(--accent);
 }
 
 .nav-title:first-child {
@@ -237,7 +241,7 @@ a:hover {
   display: block;
   padding: 7px 12px;
   border-radius: 9px;
-  color: var(--muted-strong);
+  color: var(--text);
   font-size: 0.9rem;
   font-weight: 500;
   transition: background 0.15s ease, color 0.15s ease;
@@ -292,8 +296,8 @@ a:hover {
 }
 
 .sidebar-footer a {
-  color: var(--muted-strong);
-  font-weight: 500;
+  color: var(--text);
+  font-weight: 550;
 }
 
 .sidebar-footer a:hover {
@@ -438,9 +442,13 @@ pre:has(.copy-btn) {
 .hero {
   position: relative;
   margin-top: 0;
-  padding: 44px 0 10px;
+  padding: 28px 0 6px;
   text-align: center;
   overflow: hidden;
+}
+
+.hero + section {
+  margin-top: 44px;
 }
 
 .hero::before {
@@ -473,7 +481,7 @@ pre:has(.copy-btn) {
 }
 
 .eyebrow {
-  margin: 16px 0 6px;
+  margin: 12px 0 4px;
   color: var(--accent-2);
   font-size: 0.76rem;
   font-weight: 750;
@@ -510,9 +518,9 @@ pre:has(.copy-btn) {
 
 .lead {
   max-width: 630px;
-  margin: 20px auto 0;
+  margin: 14px auto 0;
   color: var(--muted);
-  font-size: 1.06rem;
+  font-size: 1.04rem;
 }
 
 .hero-actions {
@@ -520,7 +528,7 @@ pre:has(.copy-btn) {
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
-  margin-top: 26px;
+  margin-top: 20px;
 }
 
 .btn {
@@ -569,8 +577,8 @@ pre:has(.copy-btn) {
 }
 
 .hero-code {
-  width: min(100%, 640px);
-  margin: 28px auto 0;
+  width: min(100%, 660px);
+  margin: 22px auto 0;
   border: 1px solid var(--code-border);
   border-radius: 16px;
   background: var(--code-bg);
@@ -635,8 +643,17 @@ pre:has(.copy-btn) {
 }
 
 .hero-code pre code {
-  font-size: 0.95rem;
-  line-height: 1.75;
+  font-size: 1.02rem;
+  line-height: 1.72;
+}
+
+.hero-code .tok-fn,
+.hero-code .tok-interp {
+  font-weight: 650;
+}
+
+.hero-code .tok-kw {
+  font-weight: 700;
 }
 
 .cards {
@@ -800,13 +817,34 @@ tbody tr:hover {
   }
 
   .hero {
-    padding-top: 44px;
+    padding-top: 26px;
   }
 }
 
 @media (max-width: 620px) {
+  p code, li code, td code, th code {
+    overflow-wrap: anywhere;
+  }
+
   .topbar {
     padding: 0 14px;
+  }
+
+  .hero h1 {
+    font-size: clamp(2.2rem, 11.5vw, 2.7rem);
+  }
+
+  .hero-actions {
+    gap: 8px;
+  }
+
+  .btn {
+    padding: 9px 14px;
+    font-size: 0.9rem;
+  }
+
+  .hero-code-name {
+    font-size: 0.68rem;
   }
 
   .topbar-link {

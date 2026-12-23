@@ -1,4 +1,4 @@
-//! `lull` v0.1 built-in functions and methods (Phase 3 scope).
+//! `lull` v0.4.3 built-in functions and methods (Phase 3 scope).
 //!
 //! Global builtins: `print`, `input`, `typeof`, `toString`, `toNumber`, `len`,
 //! `error`, `pairs`, `time` (table), `task` (table).
@@ -69,7 +69,7 @@ fn make_time_table() -> Value {
 fn make_task_table() -> Value {
     table_from_members(&[
         ("spawn", "spawn", builtin_task_spawn),
-        ("thread", "thread", builtin_task_spawn),
+        ("thread", "thread", builtin_task_thread),
         ("channel", "channel", builtin_task_channel),
     ])
 }
@@ -250,6 +250,18 @@ fn builtin_time_date(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullE
 // ----------------------------------------------------------------------
 
 fn builtin_task_spawn(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    create_task_thread(ctx, args, true)
+}
+
+fn builtin_task_thread(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {
+    create_task_thread(ctx, args, false)
+}
+
+fn create_task_thread(
+    ctx: &mut NativeCtx,
+    args: &[Value],
+    auto_start: bool,
+) -> Result<Value, LullError> {
     let Some(factory) = ctx.thread_factory.clone() else {
         return Err(LullError::new(
             ErrorKind::RuntimeError,
@@ -262,7 +274,7 @@ fn builtin_task_spawn(ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, Lull
             "task function expects at least 1 argument (a function)",
         ));
     }
-    factory(&args[0], &args[1..])
+    factory(&args[0], &args[1..], auto_start)
 }
 
 fn builtin_task_channel(_ctx: &mut NativeCtx, args: &[Value]) -> Result<Value, LullError> {

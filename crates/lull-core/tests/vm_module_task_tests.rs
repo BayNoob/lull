@@ -417,7 +417,6 @@ fn engine_registered_native_works_inside_threads() {
     let src = "\
 var ch = task.channel()
 var t = task.spawn(function(c) { c.send(square(9)) }, ch)
-t.start()
 var r = ch.recv()
 t.join()
 return r";
@@ -505,10 +504,10 @@ fn task_channel_method_arity_errors() {
 // ----------------------------------------------------------------------
 
 #[test]
-fn task_spawn_ready_start_recv_join_done() {
+fn task_thread_ready_start_recv_join_done() {
     let src = "\
 var ch = task.channel()
-var t = task.spawn(function(c) {
+var t = task.thread(function(c) {
     c.send(\"done\")
 }, ch)
 var s0 = t.status()
@@ -519,6 +518,34 @@ var s1 = t.status()
 return s0 + \":\" + msg + \":\" + typeof(j) + \":\" + s1";
     let (v, _) = run_ok(src);
     assert_eq!(v.to_display_string(), "ready:done:nil:done");
+}
+
+#[test]
+fn task_spawn_auto_starts_and_full_contract() {
+    let src = "\
+var ch = task.channel()
+var before = ch.tryRecv()
+var t = task.spawn(function(c) {
+    c.send(\"spawned\")
+}, ch)
+var msg = ch.recv()
+var j = t.join()
+var s1 = t.status()
+t.cancel()
+var s2 = t.status()
+var chU = task.channel()
+chU.send(\"filled\")
+var filled = chU.tryRecv()
+var crash = task.spawn(function() { error(\"boom\") })
+var joinErr = \"\"
+try { crash.join() } catch e { joinErr = e.kind + \":\" + e.message }
+var s3 = crash.status()
+return typeof(before) + \":\" + msg + \":\" + typeof(j) + \":\" + s1 + \":\" + s2 + \":\" + filled + \":\" + joinErr + \":\" + s3";
+    let (v, _) = run_ok(src);
+    assert_eq!(
+        v.to_display_string(),
+        "nil:spawned:nil:done:done:filled:RuntimeError:boom:done"
+    );
 }
 
 #[test]
@@ -545,7 +572,6 @@ var x = 5
 var ch = task.channel()
 var t = task.spawn(function(c) { c.send(x * 2) }, ch)
 x = 100
-t.start()
 var r = ch.recv()
 t.join()
 return r";
@@ -556,7 +582,7 @@ return r";
 #[test]
 fn task_join_ready_is_runtime_error_catchable() {
     let src = "\
-var t = task.spawn({ return 1 })
+var t = task.thread({ return 1 })
 try {
     t.join()
 } catch e {
@@ -570,7 +596,7 @@ return \"missing\"";
 #[test]
 fn task_start_twice_is_runtime_error() {
     let src = "\
-var t = task.spawn({ return 1 })
+var t = task.thread({ return 1 })
 t.start()
 t.join()
 try {
@@ -589,7 +615,6 @@ fn task_uncaught_thread_error_propagates_at_join_and_catchable() {
 var t = task.spawn(function() {
     error(\"thread crashed\")
 })
-t.start()
 try {
     t.join()
 } catch e {
@@ -604,7 +629,6 @@ return \"missing\"";
 fn task_thread_error_propagated_only_once() {
     let src = "\
 var t = task.spawn(function() { error(\"once\") })
-t.start()
 try { t.join() } catch e { }
 var second = t.join()
 return typeof(second) + \":\" + t.status()";
@@ -615,7 +639,7 @@ return typeof(second) + \":\" + t.status()";
 #[test]
 fn task_cancel_ready_becomes_cancelled() {
     let src = "\
-var t = task.spawn({ return 1 })
+var t = task.thread({ return 1 })
 t.cancel()
 var s = t.status()
 var j = t.join()
@@ -628,7 +652,7 @@ return s + \":\" + typeof(j) + \":\" + s2";
 #[test]
 fn task_cancel_ready_prevents_start() {
     let src = "\
-var t = task.spawn({ return 1 })
+var t = task.thread({ return 1 })
 t.cancel()
 try {
     t.start()
@@ -647,7 +671,6 @@ var t = task.spawn(function() {
     var i = 0
     while true { i = i + 1 }
 })
-t.start()
 t.cancel()
 t.join()
 return t.status()";
@@ -660,12 +683,11 @@ fn task_cancel_done_and_cancelled_are_noops() {
     let src = "\
 var ch = task.channel()
 var t = task.spawn(function(c) { c.send(\"ok\") }, ch)
-t.start()
 ch.recv()
 t.join()
 t.cancel()
 var s1 = t.status()
-var t2 = task.spawn({ return 1 })
+var t2 = task.thread({ return 1 })
 t2.cancel()
 t2.cancel()
 var s2 = t2.status()
@@ -685,7 +707,6 @@ var t = task.spawn(function(iz, hz) {
     hz.send(\"ready\")
     iz.recv()
 }, permit, ready)
-t.start()
 ready.recv()
 var s = t.status()
 permit.send(\"continue\")
@@ -713,7 +734,6 @@ fn task_shared_host_sees_thread_prints() {
     let host = RecordingHost::new();
     let src = "\
 var t = task.spawn(function() { print(\"from thread\") })
-t.start()
 t.join()
 print(\"from main\")
 return 1";
@@ -730,7 +750,6 @@ var ch = task.channel()
 var total = 0
 for i = 1, i <= 5, i++ {
     var t = task.spawn(function(c, n) { c.send(n * n) }, ch, i)
-    t.start()
     total = total + ch.recv()
     t.join()
 }
@@ -758,7 +777,7 @@ fn examples_module_pair_run_with_mock_host() {
         "Double: 10",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.1",
+        "Done\t\"lull\"\\v0.4.3",
     ] {
         assert!(text.contains(expected), "missing line {:?}:\n{}", expected, text);
     }

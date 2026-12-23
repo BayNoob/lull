@@ -278,17 +278,19 @@ impl Vm {
         // thread-factory closure or bumps host/natives refcounts per call.
         let factory_host = host.clone();
         let factory_natives = builtins.clone();
-        let factory: Arc<ThreadFactory> = Arc::new(move |callee: &Value, args: &[Value]| {
-            task::create_thread(
-                callee,
-                args,
-                ThreadResources {
-                    host: factory_host.clone(),
-                    natives: factory_natives.clone(),
-                    max_steps,
-                },
-            )
-        });
+        let factory: Arc<ThreadFactory> =
+            Arc::new(move |callee: &Value, args: &[Value], auto_start: bool| {
+                task::create_thread(
+                    callee,
+                    args,
+                    ThreadResources {
+                        host: factory_host.clone(),
+                        natives: factory_natives.clone(),
+                        max_steps,
+                    },
+                    auto_start,
+                )
+            });
         let native_ctx = NativeCtx {
             host: host.clone(),
             source_name: Arc::from("<main>"),

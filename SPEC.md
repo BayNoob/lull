@@ -1,8 +1,8 @@
-# `lull` Programming Language Specification (v0.1 — Rust Bytecode VM)
+# `lull` Programming Language Specification (v0.4.3 — Rust Bytecode VM)
 
 - **Language / Extension:** `lull` / `.lull`
 - **Slogan:** *Quiet syntax. Zero noise.*
-- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`, `lull --version` / `lull -V` (prints `lull 0.4.2`)
+- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`, `lull --version` / `lull -V` (prints `lull 0.4.3`)
 - **Runtime Architecture:** Cargo Workspace — `crates/lull-core` (embeddable library + bytecode VM) and `crates/lull-cli` (standalone CLI + `StdHost`).
 
 ---
@@ -97,7 +97,7 @@ temp(_, 2) var writeOnly: String = "A" # unlimited reads
 - **Initialization:** `temp(r, w) var x = init` sets the allowance; writing the initial value does not consume quota.
 - **Copy:** `var y = x` reads `x` once (1 read consumed); `y` is an ordinary independent variable with no quota of its own, not a temp view. Writes to `y` never consume or modify `x`'s quota.
 - **Argument passing:** evaluating `f(x)` reads `x` once at the call site; the callee receives an ordinary copied parameter that does not share quota with `x`. Writes to the parameter never affect the caller's temp.
-- **Closure capture:** a local temp cannot be captured by a nested function/closure (compile-time `RuntimeError`). A global (`public`/`global`) temp may be referenced inside functions and closures; every reference consumes that global temp's quota.
+- **Closure capture:** a local temp cannot be captured by a nested function/closure; doing so is a compile-time `TempError` located at the capture site in the closure (the message also names the declaration line). A global (`public`/`global`) temp may be referenced inside functions and closures; every reference consumes that global temp's quota.
 - **Helpers:** `temp.left` / `temp.set` / `temp.reset` / `temp.add` / `temp.lock` are compiler special forms and do not consume quota themselves.
 
 ---
@@ -247,21 +247,21 @@ try {
 
 ## 13. Concurrency (`task`) — No Global Mutex
 - A lock is **never taken** on every variable read via `Arc<Mutex<...>>`.
-- `task.spawn(fn, args...)` and `task.thread(fn, args...)` start a new lightweight **isolated VM** (the bytecode chunk plus argument/upvalue values are safely copied; the `Host` is shared via `Arc<dyn Host>`).
+- `task.thread(fn, args...)` creates a new lightweight **isolated VM** and returns a `"ready"` handle that must be started with `.start()`. `task.spawn(fn, args...)` creates the same isolated VM but starts it immediately before returning the handle, so the worker may already be `"running"` or even `"done"` when the caller inspects it. In both cases the bytecode chunk plus argument/upvalue values are safely copied and the `Host` is shared via `Arc<dyn Host>`.
 - Communication between threads is done with **`task.channel()`**:
   - `var ch = task.channel()`
   - `ch.send(value)` -> sends a value to the channel
   - `ch.recv()` -> blocks until a value arrives
-  - `ch.tryRecv()` -> returns the value if available, otherwise `nil`
+  - `ch.tryRecv()` -> non-blocking; returns the queued value if one is available, otherwise `nil`
 - `Thread` handle methods: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "cancelled"`).
-- **Thread lifecycle:** a thread is created `"ready"`, enters `"running"` on `.start()`, and ends as either
+- **Thread lifecycle:** `task.thread` creates a thread in the `"ready"` state (it stays there until `.start()`); `task.spawn` starts it automatically, so its handle is already `"running"` or finished. A started thread enters `"running"` and ends as either
   - `"done"` - normal completion (conceptually *completed*) or an uncaught error (conceptually *failed*; the error is stored and rethrown by `.join()`), or
   - `"cancelled"` - cooperative cancellation, either immediately while `"ready"` or at the next safe point while `"running"`.
 - **Safe-point cancellation:** a running thread checks its cancellation flag only at safe points (loop back-edges, function calls and `loop(delay)` waits), never mid-instruction. The cancellation error is not interceptable by `try/catch`, the VM unwinds cleanly, and the state becomes `"cancelled"`. `.join()` on a cancelled thread returns `nil`.
 
 ---
 
-## 14. Standard Library (v0.1)
+## 14. Standard Library (v0.4.3)
 - **General:** `print(...)`, `input(prompt?)`, `pairs(tbl)`, `len(x)`, `typeof(x)`, `toString(x)`, `toNumber(x)`, `error(msg)`
 - **String:** `.len()`, `.upper()`, `.lower()`, `.trim()`, `.contains(s)`
 - **Number:** `.toString()`, `.floor()`, `.ceil()`, `.abs()`
@@ -271,19 +271,19 @@ try {
 
 ---
 
-## 14.1 Implementation Decisions (v0.1 Clarifications)
-- **`temp` inside a class:** Field-level `temp(...)` in a `class` body is a `SyntaxError` in v0.1; it is supported on outer variables holding a class and on method locals.
+## 14.1 Implementation Decisions (v0.4.3 Clarifications)
+- **`temp` inside a class:** Field-level `temp(...)` in a `class` body is a `SyntaxError` in v0.4.3; it is supported on outer variables holding a class and on method locals.
 - **`pairs`:** Only the special form `for k, v in pairs(tbl)` exists. Calling `pairs(tbl)` on its own is an error (`ValueError`), and a non-`Table` argument raises `TypeError`. A key snapshot is taken at loop entry: first the 0-based numeric keys in ascending order, then the other keys in insertion order.
 - **`print`:** `print(a, b, ...)` joins its arguments with a single space (`" "`) and writes one line; `print()` prints an empty line; a `Number` with an integer value is printed without `.0`. Returns `nil`.
-- **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.1. `not` precedence behaves as `(not a) == b`.
+- **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.4.3. `not` precedence behaves as `(not a) == b`.
 - **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"` (it never returns `"failed"`). Conceptually, a finished thread is *completed* or *failed*; both are reported as `"done"`, and failure is surfaced when `join()` rethrows the stored error exactly once (a later `join()` returns `nil`). Cancellation is reported as `"cancelled"`.
   - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done` (success) or `cancelled` it is a no-op returning `nil`.
   - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`cancelled` it is a no-op.
   - `start()` -> works only in the `"ready"` state; otherwise `RuntimeError`.
 - **`error(msg)`:** `kind = "RuntimeError"`; if `msg` is not a string it is converted to text with `toString`.
 
-## 15. Beyond v0.1 (v0.2+ Roadmap)
+## 15. Beyond v0.4.3 (v0.5+ Roadmap)
 - Cranelift JIT / native binary compiler
-- Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.1 architecture is left ready for this
+- Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.4.3 architecture is left ready for this
 - Dynamic Rust `cdylib` plugin loader (`import("lib.dll")`)
 - Class inheritance (`class(Parent)`), full LSP integration (the basic VS Code extension already exists), and `fs`/`json`/`http` stdlib.

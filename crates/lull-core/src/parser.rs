@@ -1588,7 +1588,7 @@ impl<'a> Parser<'a> {
     fn parse_class_expr(&mut self) -> Result<Expr, LullError> {
         let kw = self.advance(); // class
         if self.is(&TokenKind::LParen) {
-            return self.err("Inheritance (class(Parent)) is not supported in v0.1");
+            return self.err("Inheritance (class(Parent)) is not supported in v0.4.3");
         }
         self.expect(&TokenKind::LBrace, "'{'")?;
         let members = self.parse_class_body()?;
@@ -1611,7 +1611,7 @@ impl<'a> Parser<'a> {
 
             if self.is(&TokenKind::Temp) {
                 return self.err(
-                    "field-level temp(...) inside a class body is not supported in v0.1 (S-2)",
+                    "field-level temp(...) inside a class body is not supported in v0.4.3 (S-2)",
                 );
             }
             if matches!(self.peek_kind(), TokenKind::Local | TokenKind::Global) {

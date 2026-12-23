@@ -103,6 +103,7 @@ struct FnState {
     cur_col: u32,
     upvalues: Vec<UpvalueDesc>,
     captured: HashSet<String>,
+    capture_sites: HashMap<String, (u32, u32)>,
     arity: u8,
     min_arity: u8,
     has_defaults: bool,
@@ -113,7 +114,11 @@ struct FnState {
 }
 
 impl FnState {
-    fn new(name: Arc<str>, captured: HashSet<String>) -> Self {
+    fn new(name: Arc<str>, capture: CaptureInfo) -> Self {
+        let CaptureInfo {
+            names: captured,
+            sites: capture_sites,
+        } = capture;
         Self {
             name,
             code: Vec::new(),
@@ -136,6 +141,7 @@ impl FnState {
             cur_col: 0,
             upvalues: Vec::new(),
             captured,
+            capture_sites,
             arity: 0,
             min_arity: 0,
             has_defaults: false,
@@ -253,11 +259,28 @@ fn finish_state(
 // Capture pre-analysis
 // ----------------------------------------------------------------------
 
+/// Result of the capture pre-analysis: the names declared in the function that
+/// are referenced by a nested closure/function, plus the first reference site
+/// of each name (used for `TempError` diagnostics).
+#[derive(Debug, Default)]
+struct CaptureInfo {
+    names: HashSet<String>,
+    sites: HashMap<String, (u32, u32)>,
+}
+
+impl CaptureInfo {
+    fn record(&mut self, name: &str, line: u32, col: u32) {
+        if self.names.insert(name.to_string()) {
+            self.sites.insert(name.to_string(), (line, col));
+        }
+    }
+}
+
 fn scan_function_captures(
     params: &[Param],
     body: &[Stmt],
     is_method: bool,
-) -> HashSet<String> {
+) -> CaptureInfo {
     let mut declared: HashSet<String> = HashSet::new();
     if is_method {
         declared.insert("self".to_string());
@@ -266,9 +289,16 @@ fn scan_function_captures(
         declared.insert(p.name.clone());
     }
     collect_declared_stmts(body, &mut declared);
-    let mut refs: HashSet<String> = HashSet::new();
+    let mut refs = CaptureInfo::default();
     collect_nested_refs_stmts(body, &mut refs);
-    declared.intersection(&refs).cloned().collect()
+    let names: HashSet<String> = declared.intersection(&refs.names).cloned().collect();
+    let mut sites = HashMap::new();
+    for n in &names {
+        if let Some(pos) = refs.sites.get(n) {
+            sites.insert(n.clone(), *pos);
+        }
+    }
+    CaptureInfo { names, sites }
 }
 
 fn collect_declared_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
@@ -339,13 +369,13 @@ fn collect_declared_stmt(s: &Stmt, out: &mut HashSet<String>) {
 
 /// Walks expressions in our own body; when it sees a nested function/class,
 /// adds ALL identifiers inside them to `out`.
-fn collect_nested_refs_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
+fn collect_nested_refs_stmts(stmts: &[Stmt], out: &mut CaptureInfo) {
     for s in stmts {
         collect_nested_refs_stmt(s, out);
     }
 }
 
-fn collect_nested_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
+fn collect_nested_refs_stmt(s: &Stmt, out: &mut CaptureInfo) {
     match &s.kind {
         StmtKind::VarDecl { init, .. } => {
             if let Some(e) = init {
@@ -447,7 +477,7 @@ fn collect_nested_refs_stmt(s: &Stmt, out: &mut HashSet<String>) {
     }
 }
 
-fn collect_nested_refs_expr(e: &Expr, out: &mut HashSet<String>) {
+fn collect_nested_refs_expr(e: &Expr, out: &mut CaptureInfo) {
     match &e.kind {
         ExprKind::Function { params, body, .. } => {
             free_refs_function(params, false, body, &mut Vec::new(), out);
@@ -540,7 +570,7 @@ fn declare_in_scope(scopes: &mut RefScopes, name: &str) {
 }
 
 /// Walks a block in its own scope.
-fn free_refs_block(block: &Block, scopes: &mut RefScopes, out: &mut HashSet<String>) {
+fn free_refs_block(block: &Block, scopes: &mut RefScopes, out: &mut CaptureInfo) {
     scopes.push(HashSet::new());
     free_refs_stmts(block, scopes, out);
     scopes.pop();
@@ -554,7 +584,7 @@ fn free_refs_function(
     is_method: bool,
     body: &Block,
     scopes: &mut RefScopes,
-    out: &mut HashSet<String>,
+    out: &mut CaptureInfo,
 ) {
     scopes.push(HashSet::new());
     {
@@ -577,13 +607,13 @@ fn free_refs_function(
 }
 
 /// Collects all free identifiers in a statement list (including nested functions).
-fn free_refs_stmts(stmts: &[Stmt], scopes: &mut RefScopes, out: &mut HashSet<String>) {
+fn free_refs_stmts(stmts: &[Stmt], scopes: &mut RefScopes, out: &mut CaptureInfo) {
     for s in stmts {
         free_refs_stmt(s, scopes, out);
     }
 }
 
-fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut HashSet<String>) {
+fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut CaptureInfo) {
     match &s.kind {
         StmtKind::VarDecl { name, init, .. } => {
             if let Some(e) = init {
@@ -708,11 +738,11 @@ fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut HashSet<String>) {
     }
 }
 
-fn free_refs_expr(e: &Expr, scopes: &mut RefScopes, out: &mut HashSet<String>) {
+fn free_refs_expr(e: &Expr, scopes: &mut RefScopes, out: &mut CaptureInfo) {
     match &e.kind {
         ExprKind::Ident(name) => {
             if name != "_" && !is_shadowed(scopes, name) {
-                out.insert(name.clone());
+                out.record(name, e.line, e.col);
             }
         }
         ExprKind::Unary(_, a) => free_refs_expr(a, scopes, out),
@@ -1323,14 +1353,20 @@ impl Compiler {
     /// Rejects a `temp` local declaration whose name is captured by a closure.
     fn reject_captured_temp(&self, name: &str, line: u32, col: u32) -> Result<(), LullError> {
         if self.cur().captured.contains(name) {
+            let (site_line, site_col) = self
+                .cur()
+                .capture_sites
+                .get(name)
+                .copied()
+                .unwrap_or((line, col));
             return Err(LullError::at(
-                ErrorKind::RuntimeError,
+                ErrorKind::TempError,
                 format!(
-                    "temp '{}' variable cannot be captured by a closure",
-                    name
+                    "temp '{}' variable cannot be captured by a closure (declared at line {})",
+                    name, line
                 ),
-                line,
-                col,
+                site_line,
+                site_col,
             ));
         }
         Ok(())
@@ -1506,6 +1542,8 @@ impl Compiler {
                 &decl.body,
                 false,
                 None,
+                line,
+                col,
             )?;
             self.emit(OpCode::MakeClosure(closure_const), line, col);
             let name_const = self.string_const(&decl.name);
@@ -1548,6 +1586,8 @@ impl Compiler {
                 &decl.body,
                 false,
                 None,
+                line,
+                col,
             )?;
             self.emit(OpCode::MakeClosure(closure_const), line, col);
             self.emit(OpCode::SetLocal(slot), line, col);
@@ -1559,6 +1599,8 @@ impl Compiler {
                 &decl.body,
                 false,
                 None,
+                line,
+                col,
             )?;
             self.emit(OpCode::MakeClosure(closure_const), line, col);
             slot = self.declare_local(&decl.name, false, false, None, None);
@@ -1578,6 +1620,8 @@ impl Compiler {
         body: &Block,
         is_method: bool,
         owner_class: Option<Arc<str>>,
+        line: u32,
+        col: u32,
     ) -> Result<u32, LullError> {
         let captured = scan_function_captures(params, body, is_method);
         // Parameter names are not removed from the captured set: the body resolves
@@ -1604,9 +1648,12 @@ impl Compiler {
         state.min_arity = min_arity;
         state.has_defaults = has_defaults;
         state.return_type = return_type.clone();
+        state.cur_line = line;
+        state.cur_col = col;
 
         self.functions.push(state);
-        let result = self.compile_function_body(params, return_type, body, is_method);
+        let result =
+            self.compile_function_body(params, return_type, body, is_method, line, col);
         let state = self.functions.pop().expect("function state");
         result?;
 
@@ -1623,6 +1670,8 @@ impl Compiler {
         return_type: Option<TypeRef>,
         body: &Block,
         is_method: bool,
+        fn_line: u32,
+        fn_col: u32,
     ) -> Result<(), LullError> {
         // Slot 0: `self` in methods.
         if is_method {
@@ -1663,14 +1712,12 @@ impl Compiler {
                 self.patch_jump(j_end, end_ip);
             }
         }
-        // Typed parameter checks.
+        // Typed parameter checks. Attribute failures to the function's
+        // declaration site (parameters carry no source span of their own).
         for (i, p) in params.iter().enumerate() {
             if let Some(ty) = p.ty.clone() {
                 let slot = first_param_slot + i as u16;
-                let (line, col) = {
-                    let f = self.cur();
-                    (f.cur_line, f.cur_col)
-                };
+                let (line, col) = (fn_line, fn_col);
                 match ty {
                     TypeRef::Builtin(tag) => {
                         self.emit(OpCode::CheckLocalType { slot, tag }, line, col);
@@ -2216,6 +2263,8 @@ impl Compiler {
                     body,
                     false,
                     None,
+                    expr.line,
+                    expr.col,
                 )?;
                 self.emit_here(OpCode::MakeClosure(idx));
             }
@@ -2368,6 +2417,8 @@ impl Compiler {
                         &body,
                         true,
                         Some(resolved_name.clone()),
+                        init.line,
+                        init.col,
                     )?;
                     field_closures.push(idx);
                     fields.push(ClassFieldDef {
@@ -2391,6 +2442,8 @@ impl Compiler {
                         body,
                         true,
                         Some(resolved_name.clone()),
+                        line,
+                        col,
                     )?;
                     method_closures.push(idx);
                     methods.push(ClassMethodDef {

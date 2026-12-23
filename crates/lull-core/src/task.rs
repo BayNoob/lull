@@ -140,7 +140,10 @@ fn value_to_sendable(value: &Value, stack: &mut Vec<usize>) -> Result<SendableVa
     }
 }
 
-/// Handles a `task.spawn` / `task.thread` call and returns a ready `Thread`.
+/// Handles a `task.spawn` / `task.thread` call.
+///
+/// `task.thread` returns a `"ready"` handle that must be started with
+/// `.start()`; `task.spawn` starts the worker before returning the handle.
 pub struct ThreadResources {
     pub host: Arc<dyn Host>,
     pub natives: Arc<FxHashMap<Arc<str>, Arc<NativeFunction>>>,
@@ -151,6 +154,7 @@ pub fn create_thread(
     callee: &Value,
     args: &[Value],
     res: ThreadResources,
+    auto_start: bool,
 ) -> Result<Value, LullError> {
     let View::Closure(cl) = callee.view() else {
         return Err(LullError::new(
@@ -178,7 +182,11 @@ pub fn create_thread(
         closure: sc,
         args: sargs,
     };
-    Ok(Value::Thread(ThreadHandle::new_ready(job, res)))
+    let handle = ThreadHandle::new_ready(job, res);
+    if auto_start {
+        handle.start()?;
+    }
+    Ok(Value::Thread(handle))
 }
 
 // ----------------------------------------------------------------------

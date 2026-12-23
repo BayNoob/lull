@@ -569,6 +569,59 @@ var Squad = class {
 }
 
 #[test]
+fn class_type_annotation_errors_report_line_and_file() {
+    const UNITS: &str = "\
+var UnitA = class {
+    public var n: Number = 0
+    public function init(v: Number) { self.n = v }
+}
+var UnitB = class {
+    public var n: Number = 0
+    public function init(v: Number) { self.n = v }
+}
+function readVault(v: UnitA): Number {
+    return v.n
+}
+function badRet(): UnitA {
+    return 5
+}
+";
+    // Parameter check: wrong class and primitive both point at the function
+    // declaration (line 9).
+    for call in ["return readVault(UnitB(1))", "return readVault(123)"] {
+        let src = format!("{}{}", UNITS, call);
+        let e = run_err(&src);
+        assert_kind(&e, ErrorKind::TypeError, &src);
+        assert_eq!(e.line, Some(9), "param error line for {call}: {e}");
+        assert_eq!(e.file.as_deref(), Some("test.lull"), "param file");
+    }
+
+    // Return check points at the `return` statement (line 13).
+    let src = format!("{}return badRet()", UNITS);
+    let e = run_err(&src);
+    assert_kind(&e, ErrorKind::TypeError, &src);
+    assert_eq!(e.line, Some(13), "return error line: {e}");
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "return file");
+
+    // Declaration and reassignment checks point at their own statements
+    // (lines 15 and 16).
+    let src = format!("{}var x: UnitA = UnitB(1)\nreturn x.n", UNITS);
+    let e = run_err(&src);
+    assert_kind(&e, ErrorKind::TypeError, &src);
+    assert_eq!(e.line, Some(15), "declaration error line: {e}");
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "declaration file");
+
+    let src = format!(
+        "{}var x: UnitA = UnitA(1)\nx = UnitB(2)\nreturn x.n",
+        UNITS
+    );
+    let e = run_err(&src);
+    assert_kind(&e, ErrorKind::TypeError, &src);
+    assert_eq!(e.line, Some(16), "assignment error line: {e}");
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "assignment file");
+}
+
+#[test]
 fn class_type_annotation_unknown_name_is_type_error_at_runtime() {
     let e = run_err("var x: Ghost = 1\nreturn x");
     assert_kind(&e, ErrorKind::TypeError, "var x: Ghost = 1\nreturn x");

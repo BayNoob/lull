@@ -26,7 +26,10 @@ use crate::table::Table;
 use crate::task::{ChannelHandle, ThreadHandle};
 
 /// Thread factory closure for `task.spawn` / `task.thread`.
-pub type ThreadFactory = dyn Fn(&Value, &[Value]) -> Result<Value, LullError> + Send + Sync;
+/// The third argument is `true` for `task.spawn` (start immediately) and
+/// `false` for `task.thread` (leave the handle `"ready"`).
+pub type ThreadFactory =
+    dyn Fn(&Value, &[Value], bool) -> Result<Value, LullError> + Send + Sync;
 
 /// Small bounded cache of `toString` results for integer Numbers. It lives in
 /// the VM-owned [`NativeCtx`], so repeated conversions of the same integer

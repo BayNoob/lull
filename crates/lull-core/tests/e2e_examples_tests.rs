@@ -105,7 +105,7 @@ fn examples_main_end_to_end_full_output() {
         "loop step=2",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.1",
+        "Done\t\"lull\"\\v0.4.3",
     ];
     let actual = host.prints.lock().unwrap().clone();
     assert_eq!(actual, expected.iter().map(|s| s.to_string()).collect::<Vec<_>>());

@@ -19,8 +19,8 @@ use crate::vm::Vm;
 
 /// Lexes + parses source text and returns the AST.
 pub fn parse_program(source: &str, source_name: &str) -> Result<Program, LullError> {
-    let tokens = lex(source, source_name)?;
-    parse(source_name, &tokens)
+    let tokens = lex(source, source_name).map_err(|e| e.with_file(source_name))?;
+    parse(source_name, &tokens).map_err(|e| e.with_file(source_name))
 }
 
 /// `lull check`: lex + parse + `temp_check`. Returns `Ok(())` on success.
@@ -29,13 +29,13 @@ pub fn parse_program(source: &str, source_name: &str) -> Result<Program, LullErr
 /// added in Phase 3; bytecode compilation is separate.
 pub fn check(source: &str, source_name: &str) -> Result<(), LullError> {
     let program = parse_program(source, source_name)?;
-    temp_check(&program)
+    temp_check(&program).map_err(|e| e.with_file(source_name))
 }
 
 /// Runs lex + parse + bytecode compilation on the source (no host required).
 pub fn compile(source: &str, source_name: &str) -> Result<Arc<FunctionProto>, LullError> {
     let program = parse_program(source, source_name)?;
-    crate::compiler::compile(&program, source_name)
+    crate::compiler::compile(&program, source_name).map_err(|e| e.with_file(source_name))
 }
 
 /// Compiles the source and returns the disassembly text (no host required).
@@ -131,8 +131,8 @@ pub struct ReplSession {
 impl ReplSession {
     pub fn eval(&mut self, source: &str, source_name: &str) -> Result<Value, LullError> {
         let program = parse_program(source, source_name)?;
-        let (proto, globals) =
-            crate::compiler::compile_repl(&program, source_name, &self.globals)?;
+        let (proto, globals) = crate::compiler::compile_repl(&program, source_name, &self.globals)
+            .map_err(|e| e.with_file(source_name))?;
         self.globals = globals;
         self.vm.run_proto_in_env(proto, self.env.clone())
     }

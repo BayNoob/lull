@@ -1044,8 +1044,9 @@ return toString(choose(7)) + ":" + toString(total)
     let bad = "function choose(n: Number): Number {\n    if n > 0 { return n }\n    return -n\n}\nreturn choose(\"x\")";
     let e = run_err(bad);
     assert_kind(&e, ErrorKind::TypeError, bad);
-    // The folded check must carry the condition's line, not (0, 0).
-    assert_eq!(e.line, Some(2), "error line: {:?} ({})", e.line, e);
+    // Parameter checks carry the function declaration's line, not (0, 0).
+    assert_eq!(e.line, Some(1), "error line: {:?} ({})", e.line, e);
+    assert_eq!(e.file.as_deref(), Some("test.lull"), "error file");
 }
 
 #[test]
