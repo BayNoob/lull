@@ -544,7 +544,7 @@ return typeof(before) + \":\" + msg + \":\" + typeof(j) + \":\" + s1 + \":\" + s
     let (v, _) = run_ok(src);
     assert_eq!(
         v.to_display_string(),
-        "nil:spawned:nil:done:done:filled:RuntimeError:boom:done"
+        "nil:spawned:nil:done:done:filled:RuntimeError:boom:failed"
     );
 }
 
@@ -633,7 +633,7 @@ try { t.join() } catch e { }
 var second = t.join()
 return typeof(second) + \":\" + t.status()";
     let (v, _) = run_ok(src);
-    assert_eq!(v.to_display_string(), "nil:done");
+    assert_eq!(v.to_display_string(), "nil:failed");
 }
 
 #[test]
@@ -777,7 +777,7 @@ fn examples_module_pair_run_with_mock_host() {
         "Double: 10",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.4.3",
+        "Done\t\"lull\"\\v0.5.0",
     ] {
         assert!(text.contains(expected), "missing line {:?}:\n{}", expected, text);
     }

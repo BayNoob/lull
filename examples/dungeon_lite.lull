@@ -1,0 +1,147 @@
+#[[
+  lull v0.5.0 example: "dungeon_lite".
+
+  A small deterministic dungeon run that exercises the v0.5.0 additions:
+  classes, import("json"), random, math, new String/Table helpers, and
+  explicit `break loop` / `break switch` targets.
+]]
+var json = import("json")
+
+random.seed(2025)
+
+val Hero = class {
+    public var name: String = "hero"
+    public var hp: Number = 20
+    public var maxHp: Number = 20
+
+    public function init(name: String, hp: Number) {
+        self.name = name
+        self.hp = hp
+        self.maxHp = hp
+    }
+
+    public function isAlive(): Boolean {
+        return self.hp > 0
+    }
+
+    public function hit(amount: Number) {
+        self.hp = math.clamp(self.hp - amount, 0, self.maxHp)
+    }
+
+    public function heal(amount: Number) {
+        self.hp = math.clamp(self.hp + amount, 0, self.maxHp)
+    }
+}
+
+val Room = class {
+    public var name: String = "room"
+    public var danger: Number = 0
+    public var loot: Table = []
+
+    public function init(name: String, danger: Number, loot: Table) {
+        self.name = name
+        self.danger = danger
+        self.loot = loot
+    }
+
+    public function describe(): String {
+        return self.name + " (danger " + toString(self.danger) + ")"
+    }
+}
+
+var rooms = [
+    Room("Mossy Hall", 1, ["moss", "coin"]),
+    Room("Cracked Vault", 2, ["key", "gem"]),
+    Room("Ember Pit", 4, ["ember", "relic"]),
+    Room("Silent Crypt", 3, ["bone", "dust"])
+]
+
+# Pick the first room that is not too dangerous. `break loop` leaves the
+# `for` loop even though it sits inside a `switch`.
+var chosen = nil
+for i = 0, i < rooms.len(), i++ {
+    var room = rooms.(i)
+    switch {
+        case room.danger <= 2 {
+            chosen = room
+            print("Chosen: " + room.describe())
+            break loop
+        }
+        default {
+            print("Too risky for now: " + room.describe())
+        }
+    }
+}
+
+var hero = Hero("Ada", 18)
+var sack = []
+
+for turn = 1, turn <= 3, turn++ {
+    if not hero.isAlive() { break }
+    var room = chosen
+    print("Turn " + toString(turn) + " in " + room.name)
+    for strike = 1, strike <= 3, strike++ {
+        var damage = random.int(1, room.danger)
+        hero.hit(damage)
+        var safe = hero.hp >= 8
+        if hero.isAlive() {
+            print("  strike " + toString(damage) + " -> HP " + toString(hero.hp))
+        }
+        # `break switch` leaves only this switch; the `for` loop continues.
+        switch {
+            case not hero.isAlive() {
+                print("  " + hero.name + " fell in " + room.name)
+                break switch
+            }
+            case safe {
+                break switch
+            }
+            default {
+                print("  HP is low, backing off")
+            }
+        }
+        if not safe { break loop }
+    }
+    if not hero.isAlive() { break }
+    sack.push(random.pick(room.loot))
+    hero.heal(1)
+}
+
+print("---")
+print(hero.isAlive() ? hero.name + " survived" : hero.name + " did not survive")
+
+# Table helpers: sort in place, join, and reverse a shallow copy.
+sack.sort()
+print("Loot: " + sack.join(", "))
+var reversed = sack.copy().reverse()
+print("Reversed copy: " + reversed.join(", "))
+print("Original order kept: " + sack.join(", "))
+
+# Build a save table and round-trip it through JSON.
+var record = [
+    title = "  dungeon_lite save  ".trim(),
+    hero = hero.name,
+    hp = hero.hp,
+    alive = hero.isAlive(),
+    loot = sack
+]
+var compact = json.stringify(record)
+print("Save: " + compact)
+var loaded = json.parse(compact)
+print("Loaded: " + loaded.title + " | " + loaded.hero + " | hp=" + toString(loaded.hp) + " | loot=" + toString(loaded.loot.len()))
+print(json.stringify(record, 2))
+
+# String helpers.
+var label = record.title
+var parts = label.split(" ")
+var slug = label.replace(" ", "-")
+print("StartsWith=" + toString(parts.(0).startsWith("dungeon")) + " EndsWith=" + toString(label.endsWith("save")))
+print("Slug=" + slug + " slice=" + slug.slice(0, 12))
+print("Chars=" + "lull".split("").join("|"))
+
+# Math helpers.
+var power = math.round(math.sqrt(rooms.len()) * math.pow(2, 3))
+print("Power=" + toString(power) + " clamp=" + toString(math.clamp(hero.hp, 5, 10)) + " sign=" + toString(math.sign(-3)))
+print("Rounding=" + toString(math.floor(2.9)) + "," + toString(math.ceil(2.1)) + "," + toString(math.trunc(-2.9)))
+print("MinMax=" + toString(math.min(3, 1, 2)) + "," + toString(math.max(3, 1, 2)) + " abs=" + toString(math.abs(-7)))
+print("Done")

@@ -275,6 +275,8 @@ enum ThreadState {
     Ready(Option<Job>),
     Running,
     Done,
+    /// Finished with an uncaught error (stored for `.error()` / `.join()`).
+    Failed,
     Cancelled,
 }
 
@@ -282,7 +284,10 @@ struct ThreadShared {
     state: Mutex<ThreadState>,
     cancel: Arc<AtomicBool>,
     handle: Mutex<Option<JoinHandle<()>>>,
+    /// Permanent record of the uncaught error (never removed, so `.error()` keeps working).
     error: Mutex<Option<LullError>>,
+    /// Whether `.join()` already rethrew the stored error once.
+    error_reported: Mutex<bool>,
     res: ThreadResources,
 }
 
@@ -305,18 +310,29 @@ impl ThreadHandle {
                 cancel: Arc::new(AtomicBool::new(false)),
                 handle: Mutex::new(None),
                 error: Mutex::new(None),
+                error_reported: Mutex::new(false),
                 res,
             }),
         })
     }
 
-    /// `"ready" | "running" | "done" | "cancelled"`.
+    /// `"ready" | "running" | "done" | "failed" | "cancelled"`.
     pub fn status(&self) -> &'static str {
         match &*self.shared.state.lock().unwrap() {
             ThreadState::Ready(_) => "ready",
             ThreadState::Running => "running",
             ThreadState::Done => "done",
+            ThreadState::Failed => "failed",
             ThreadState::Cancelled => "cancelled",
+        }
+    }
+
+    /// Returns the stored error table for a failed thread, or `nil`.
+    pub fn error(&self) -> Value {
+        let err = self.shared.error.lock().unwrap().clone();
+        match err {
+            Some(e) => crate::vm::error_table_value(&e),
+            None => Value::Nil,
         }
     }
 
@@ -336,7 +352,7 @@ impl ThreadHandle {
                         "thread is already running",
                     ))
                 }
-                ThreadState::Done => {
+                ThreadState::Done | ThreadState::Failed => {
                     return Err(LullError::new(
                         ErrorKind::RuntimeError,
                         "thread has already finished",
@@ -393,13 +409,25 @@ impl ThreadHandle {
                 }
                 continue;
             }
-            // Done / Cancelled
+            // Done / Failed / Cancelled
             let st = self.shared.state.lock().unwrap();
             match &*st {
-                ThreadState::Done => {
+                ThreadState::Done | ThreadState::Failed => {
                     drop(st);
-                    let err = self.shared.error.lock().unwrap().take();
-                    return match err {
+                    let err_guard = self.shared.error.lock().unwrap();
+                    let to_report = match err_guard.as_ref() {
+                        Some(e) => {
+                            let mut reported = self.shared.error_reported.lock().unwrap();
+                            if *reported {
+                                None
+                            } else {
+                                *reported = true;
+                                Some(e.clone())
+                            }
+                        }
+                        None => None,
+                    };
+                    return match to_report {
                         Some(e) => Err(e),
                         None => Ok(Value::Nil),
                     };
@@ -422,7 +450,7 @@ impl ThreadHandle {
             ThreadState::Running => {
                 self.shared.cancel.store(true, Ordering::SeqCst);
             }
-            ThreadState::Done | ThreadState::Cancelled => {}
+            ThreadState::Done | ThreadState::Failed | ThreadState::Cancelled => {}
         }
         Ok(Value::Nil)
     }
@@ -463,10 +491,10 @@ fn run_job(shared: Arc<ThreadShared>, job: Job) {
     let mut st = shared.state.lock().unwrap();
     if cancelled {
         *st = ThreadState::Cancelled;
+    } else if let Err(e) = result {
+        *shared.error.lock().unwrap() = Some(e);
+        *st = ThreadState::Failed;
     } else {
-        if let Err(e) = result {
-            *shared.error.lock().unwrap() = Some(e);
-        }
         *st = ThreadState::Done;
     }
 }

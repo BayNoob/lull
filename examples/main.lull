@@ -1,5 +1,5 @@
 #[[
-  lull v0.4.3 end-to-end feature and VM test
+  lull v0.5.0 end-to-end feature and VM test
 ]]
 # Single-line comment
 
@@ -111,4 +111,4 @@ var t = task.thread(function(channel) {
 t.start()
 print("msg=" + ch.recv())
 t.join()
-print("Done\t\"lull\"\\v0.4.3")
+print("Done\t\"lull\"\\v0.5.0")

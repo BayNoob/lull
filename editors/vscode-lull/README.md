@@ -4,17 +4,17 @@ Syntax highlighting, autocomplete, hover docs, diagnostics, quick fixes, a Run c
 
 ## Contents
 
-- `syntaxes/lull.tmLanguage.json`: TextMate grammar (`source.lull`) for comments (`#` and `#[[ ... ]]`), strings and `{expr}` string interpolation (including nested strings/interpolations), escapes, numbers, keywords, types, user-defined type annotations, built-in functions, `temp.*` helpers, `time.*`/`task.*`, function names, property access, and operators.
+- `syntaxes/lull.tmLanguage.json`: TextMate grammar (`source.lull`) for comments (`#` and `#[[ ... ]]`), strings and `{expr}` string interpolation (including nested strings/interpolations), escapes, numbers, keywords, types, user-defined type annotations, built-in functions, `temp.*` helpers, `time.*`/`task.*`/`math.*`/`random.*`/`json.*`/`fs.*`, function names, property access, and operators.
 - `language-configuration.json`: `#` line comments, `#[[` / `]]` block comments, bracket matching, auto-closing, indentation, and folding rules.
 - `extension.js` + `core.js`: autocomplete, hover, diagnostics, code actions, and the Run command.
   - Keywords, types (`Number`, `String`, ...), classes declared in the document, constants (`true`, `false`, `nil`), built-in functions and their signatures.
-  - Members after a dot: `time.` (`sleep`, `wait`, `clock`, `os`, `date`), `task.` (`spawn`, `thread`, `channel`), `temp.` (`left`, `set`, `reset`, `add`, `lock`), `self.` (class members), catch variables (`kind`, `message`, `line`, `file`), and common methods (`len`, `push`, `hasKey`, `upper`, `start`, ...).
+  - Members after a dot: `time.` (`sleep`, `wait`, `clock`, `os`, `date`), `task.` (`spawn`, `thread`, `channel`), `temp.` (`left`, `set`, `reset`, `add`, `lock`), `math.` (`abs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `pow`, `sign`, `min`, `max`, `clamp`, `pi`, `e`), `random.` (`seed`, `float`, `next`, `int`, `bool`, `pick`, `shuffle`), `json.` (`parse`, `stringify`), `fs.` (`read`, `write`, `append`, `exists`, `remove`, `listDir`, `mkdir`), `self.` (class members), catch variables (`kind`, `message`, `line`, `file`, `trace`), and common methods (`len`, `split`, `slice`, `replace`, `startsWith`, `endsWith`, `push`, `hasKey`, `join`, `reverse`, `sort`, `copy`, `upper`, `start`, `status`, `error`, ...).
   - Variables, functions, parameters, classes, `for` variables, and `catch` names declared in the document.
   - Hover shows signatures and descriptions.
   - **Diagnostics:** runs `lull --check <file>` (lex + parse + `temp` checks + bytecode compilation, no execution) on open, debounced while typing, and on save. Errors appear with the exact line/column from the CLI.
   - **Quick fixes:** `case ==` in a condition-mode `switch` is replaced with `case`; unknown-type diagnostics can change the annotation to a built-in type/known class or remove it.
   - **Run:** `lull: Run lull File` saves the file and runs it in the integrated terminal named `lull` (working directory = file directory). The executable comes from the `lull.executablePath` setting (default `lull`).
-- `snippets/lull.json`: `fn`, `function`, `class`, `if`, `elseif`, `while`, `for`, `forin`, `loopdelay`, `repeat`, `switch`, `try`, `catch` (typed), `task.thread`, `temp` / `tempvar`.
+- `snippets/lull.json`: `fn`, `function`, `class`, `if`, `elseif`, `while`, `for`, `forin`, `loopdelay`, `repeat`, `switch`, `try`, `catch` (typed), `task.thread`, `temp` / `tempvar`, `breakloop`, `breakswitch`, `json`, `fs`, `random`.
 - `themes/lull-dark-color-theme.json`: "lull Dark" theme (selectable from the `Color Theme` list).
 - `icons/lull-icon.png` + `icons/lull-icon.svg`: extension icon and `.lull` language icon (copies of `assets/lull-icon.*`).
 
@@ -44,7 +44,7 @@ The theme is optional; when the extension is active, colors follow your current 
 Copy the folder into the VS Code extensions directory and restart VS Code:
 
 ```powershell
-Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.4.3"
+Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extensions\lull-lang.lull-0.5.0"
 ```
 
 ### Option 3: VSIX package
@@ -52,7 +52,7 @@ Copy-Item -Recurse -Force .\editors\vscode-lull "$env:USERPROFILE\.vscode\extens
 ```powershell
 cd editors\vscode-lull
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension lull-0.4.3.vsix
+code --install-extension lull-0.5.0.vsix
 ```
 
 ### Test

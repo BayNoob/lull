@@ -571,7 +571,7 @@ impl TempChecker {
                 res?;
             }
             StmtKind::Block(b) => self.check_block_scoped(b)?,
-            StmtKind::Break | StmtKind::Continue | StmtKind::Empty => {}
+            StmtKind::Break(_) | StmtKind::Continue | StmtKind::Empty => {}
         }
         Ok(())
     }

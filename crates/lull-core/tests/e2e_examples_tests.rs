@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use lull_core::{Engine, Host};
 
 const MAIN_SRC: &str = include_str!("../../../examples/main.lull");
+const DUNGEON_SRC: &str = include_str!("../../../examples/dungeon_lite.lull");
 const MATH_SRC: &str = include_str!("../../../examples/math_util.lull");
 
 #[derive(Default)]
@@ -105,7 +106,7 @@ fn examples_main_end_to_end_full_output() {
         "loop step=2",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.4.3",
+        "Done\t\"lull\"\\v0.5.0",
     ];
     let actual = host.prints.lock().unwrap().clone();
     assert_eq!(actual, expected.iter().map(|s| s.to_string()).collect::<Vec<_>>());
@@ -115,4 +116,40 @@ fn examples_main_end_to_end_full_output() {
         &[0.02],
         "time.wait(0.02) must go through the host"
     );
+}
+
+#[test]
+fn examples_dungeon_lite_end_to_end() {
+    let host = ExamplesHost::new();
+    let mut engine = Engine::new(host.clone());
+    let result = engine
+        .run(DUNGEON_SRC, "examples/dungeon_lite.lull")
+        .expect("examples/dungeon_lite.lull should be runnable");
+
+    let joined = host.prints.lock().unwrap().join("\n");
+    for needle in [
+        "Chosen: Mossy Hall (danger 1)",
+        "Ada survived",
+        "Loot: coin, coin, moss",
+        "Reversed copy: moss, coin, coin",
+        "Original order kept: coin, coin, moss",
+        "Save: {\"title\":\"dungeon_lite save\",\"hero\":\"Ada\"",
+        "Loaded: dungeon_lite save | Ada | hp=12 | loot=3",
+        "StartsWith=true EndsWith=true",
+        "Slug=dungeon_lite-save slice=dungeon_lite",
+        "Chars=l|u|l|l",
+        "Power=16 clamp=10 sign=-1",
+        "Rounding=2,3,-2",
+        "MinMax=1,3 abs=7",
+        "Done",
+    ] {
+        assert!(
+            joined.contains(needle),
+            "missing {:?} in:\n{}",
+            needle,
+            joined
+        );
+    }
+    assert_eq!(result.to_display_string(), "nil");
+    assert!(host.sleeps.lock().unwrap().is_empty());
 }

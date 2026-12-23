@@ -260,15 +260,38 @@ impl<'a> Parser<'a> {
             TokenKind::Switch => self.parse_switch(),
             TokenKind::Break => {
                 self.advance();
+                let target = if !self.peek().newline_before {
+                    match self.peek_kind() {
+                        TokenKind::Loop => {
+                            self.advance();
+                            Some(BreakTarget::Loop)
+                        }
+                        TokenKind::Switch => {
+                            self.advance();
+                            Some(BreakTarget::Switch)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 self.check_no_trailing_stmt_expr()?;
-                if !self.ctx.iter().any(|c| matches!(c, Ctx::Loop | Ctx::Switch)) {
-                    return Err(LullError::syntax(
-                        "'break' can only be used inside a loop or switch",
-                        line,
-                        col,
-                    ));
+                let valid = match target {
+                    Some(BreakTarget::Loop) => self.ctx.iter().any(|c| matches!(c, Ctx::Loop)),
+                    Some(BreakTarget::Switch) => self.ctx.iter().any(|c| matches!(c, Ctx::Switch)),
+                    None => self.ctx.iter().any(|c| matches!(c, Ctx::Loop | Ctx::Switch)),
+                };
+                if !valid {
+                    let msg = match target {
+                        Some(BreakTarget::Loop) => "'break loop' can only be used inside a loop",
+                        Some(BreakTarget::Switch) => {
+                            "'break switch' can only be used inside a switch"
+                        }
+                        None => "'break' can only be used inside a loop or switch",
+                    };
+                    return Err(LullError::syntax(msg, line, col));
                 }
-                Ok(Stmt::new(StmtKind::Break, line, col))
+                Ok(Stmt::new(StmtKind::Break(target), line, col))
             }
             TokenKind::Continue => {
                 self.advance();
@@ -1588,7 +1611,7 @@ impl<'a> Parser<'a> {
     fn parse_class_expr(&mut self) -> Result<Expr, LullError> {
         let kw = self.advance(); // class
         if self.is(&TokenKind::LParen) {
-            return self.err("Inheritance (class(Parent)) is not supported in v0.4.3");
+            return self.err("Inheritance (class(Parent)) is not supported in v0.5.0");
         }
         self.expect(&TokenKind::LBrace, "'{'")?;
         let members = self.parse_class_body()?;
@@ -1611,7 +1634,7 @@ impl<'a> Parser<'a> {
 
             if self.is(&TokenKind::Temp) {
                 return self.err(
-                    "field-level temp(...) inside a class body is not supported in v0.4.3 (S-2)",
+                    "field-level temp(...) inside a class body is not supported in v0.5.0 (S-2)",
                 );
             }
             if matches!(self.peek_kind(), TokenKind::Local | TokenKind::Global) {

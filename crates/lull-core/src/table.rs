@@ -71,7 +71,7 @@ fn invalid_key_error(key: &Value) -> LullError {
 }
 
 /// Unified table data.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Table {
     array: Vec<Value>,
     map: Vec<(TableKey, Value)>,
@@ -80,6 +80,10 @@ pub struct Table {
     str_index: FxHashMap<Rc<str>, usize>,
     num_index: FxHashMap<u64, usize>,
     count: usize,
+    /// Built-in virtual module tables (`import("json")`, `import("fs")`) expose
+    /// their own keys even when a key collides with a built-in Table method
+    /// (for example `fs.remove`).
+    builtin_module: bool,
 }
 
 impl Table {
@@ -152,6 +156,20 @@ impl Table {
                 Ok(())
             }
             _ => Err(invalid_key_error(&key)),
+        }
+    }
+
+    /// Inserts a string-keyed entry even when the value is `nil` (used by the
+    /// JSON parser so `{"key": null}` keeps its key for round-tripping).
+    pub fn set_string_keep_nil(&mut self, key: &str, value: Value) {
+        if let Some(&idx) = self.str_index.get(key) {
+            self.map[idx].1 = value;
+        } else {
+            let rc: Rc<str> = Rc::from(key);
+            let idx = self.map.len();
+            self.str_index.insert(rc.clone(), idx);
+            self.map.push((TableKey::String(rc), value));
+            self.count += 1;
         }
     }
 
@@ -312,6 +330,56 @@ impl Table {
     /// Does a string key exist in the map section? (Testing / debugging.)
     pub fn has_map_string(&self, key: &str) -> bool {
         self.str_index.contains_key(key)
+    }
+
+    /// Positional (array) slots with their indices, in ascending order.
+    /// Holes and map entries are skipped.
+    pub fn array_entries(&self) -> Vec<(usize, Value)> {
+        self.array
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(i, v)| (i, v.clone()))
+            .collect()
+    }
+
+    /// Positional (array) values in ascending index order (holes skipped).
+    pub fn array_values(&self) -> Vec<Value> {
+        self.array
+            .iter()
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .collect()
+    }
+
+    /// Overwrites an existing occupied array slot with a non-nil value.
+    pub fn write_array_slot(&mut self, index: usize, value: Value) {
+        if index < self.array.len() && !self.array[index].is_empty() {
+            self.array[index] = value;
+        }
+    }
+
+    /// Shallow copy (same value handles, independent array/map storage).
+    pub fn shallow_copy(&self) -> Table {
+        self.clone()
+    }
+
+    /// Marks this table as a built-in virtual module table.
+    pub(crate) fn mark_builtin_module(&mut self) {
+        self.builtin_module = true;
+    }
+
+    /// Is this a built-in virtual module table?
+    pub(crate) fn is_builtin_module(&self) -> bool {
+        self.builtin_module
+    }
+
+    /// Map-section entries (non-array keys) in insertion order.
+    pub fn map_snapshot(&self) -> Vec<(Value, Value)> {
+        self.map
+            .iter()
+            .map(|(k, v)| (k.to_value(), v.clone()))
+            .collect()
     }
 }
 

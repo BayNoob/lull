@@ -19,6 +19,7 @@ pub mod engine;
 pub mod error;
 pub mod fxhash;
 pub mod host;
+pub mod json;
 pub mod lexer;
 pub mod parser;
 pub mod stdlib;
@@ -37,7 +38,7 @@ pub use engine::{
     check, compile, disasm, parse_program, temp_check, Engine, FromValue, IntoValue, ReplSession,
 };
 pub use error::{ErrorKind, LullError};
-pub use host::Host;
+pub use host::{FsError, Host};
 pub use lexer::lex;
 pub use parser::parse;
 pub use table::{Table, TableKey};

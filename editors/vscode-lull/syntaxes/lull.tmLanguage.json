@@ -137,7 +137,7 @@
         },
         {
           "name": "support.function.builtin.lull",
-          "match": "\\b(?:time|task)\\.[A-Za-z_][A-Za-z0-9_]*"
+          "match": "\\b(?:time|task|math|random|json|fs)\\.[A-Za-z_][A-Za-z0-9_]*"
         }
       ]
     },

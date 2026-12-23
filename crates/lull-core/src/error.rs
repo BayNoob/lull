@@ -69,6 +69,8 @@ pub struct LullError {
     pub col: Option<u32>,
     /// Source name / path (if available).
     pub file: Option<String>,
+    /// Formatted call stack captured when a runtime error unwinds (if available).
+    pub trace: Option<String>,
 }
 
 impl LullError {
@@ -80,6 +82,7 @@ impl LullError {
             line: None,
             col: None,
             file: None,
+            trace: None,
         }
     }
 
@@ -96,6 +99,7 @@ impl LullError {
             line: Some(line),
             col: Some(col),
             file: None,
+            trace: None,
         }
     }
 
@@ -122,6 +126,14 @@ impl LullError {
     pub fn with_file(mut self, file: &str) -> Self {
         if self.file.is_none() && !file.is_empty() {
             self.file = Some(file.to_string());
+        }
+        self
+    }
+
+    /// Adds a formatted call stack when none was captured yet.
+    pub fn with_trace(mut self, trace: String) -> Self {
+        if self.trace.is_none() {
+            self.trace = Some(trace);
         }
         self
     }

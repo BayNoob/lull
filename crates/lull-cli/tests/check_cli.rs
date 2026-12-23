@@ -308,7 +308,7 @@ fn run_examples_main_end_to_end() {
         "Double: 10",
         "BayNoob (75) -> alive",
         "msg=channel-ok",
-        "Done\t\"lull\"\\v0.4.3",
+        "Done\t\"lull\"\\v0.5.0",
     ] {
         assert!(text.contains(expected), "expected line missing: {:?}\nstdout:\n{}", expected, text);
     }
@@ -580,6 +580,52 @@ fn double_dash_check_reports_interpolation_errors_with_real_position() {
     assert!(err.contains("Empty interpolation"), "stderr: {}", err);
     assert!(err.contains("(1:12)"), "position should point at '{{': {}", err);
     cleanup(&f);
+}
+
+#[test]
+fn run_fs_module_roundtrip_with_std_host() {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let mut dir = std::env::temp_dir();
+    dir.push(format!("lull_cli_fs_{}_{}", std::process::id(), n));
+    let d = dir.to_string_lossy().replace('\\', "/");
+    let src = format!(
+        "var fs = import(\"fs\")\n\
+var d = \"{d}\"\n\
+fs.mkdir(d)\n\
+fs.write(d + \"/a.txt\", \"hello\")\n\
+fs.append(d + \"/b.txt\", \"x\")\n\
+fs.append(d + \"/b.txt\", \"y\")\n\
+var listed = fs.listDir(d).join(\",\")\n\
+var text = fs.read(d + \"/a.txt\")\n\
+var has = fs.exists(d + \"/b.txt\")\n\
+fs.remove(d + \"/a.txt\")\n\
+fs.remove(d + \"/b.txt\")\n\
+var gone = fs.exists(d + \"/a.txt\")\n\
+fs.remove(d)\n\
+var dirGone = fs.exists(d)\n\
+print(listed + \"|\" + text + \"|\" + toString(has) + \"|\" + toString(gone) + \"|\" + toString(dirGone))\n"
+    );
+    let f = write_temp_file("fs_ok", &src);
+    let out = run(&["run", f.to_str().unwrap()]);
+    cleanup(&f);
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(code(&out), 0, "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "a.txt,b.txt|hello|true|false|false\n");
+    assert!(stderr(&out).is_empty(), "stderr: {}", stderr(&out));
+}
+
+#[test]
+fn run_fs_missing_file_is_runtime_error_exit_one() {
+    let f = write_temp_file(
+        "fs_missing",
+        "var fs = import(\"fs\")\nvar t = fs.read(\"__lull_missing_file_never_exists__.txt\")\n",
+    );
+    let out = run(&["run", f.to_str().unwrap()]);
+    cleanup(&f);
+    assert_eq!(code(&out), 1);
+    let err = stderr(&out);
+    assert!(err.contains("RuntimeError"), "stderr: {}", err);
+    assert!(err.contains("fs error:"), "stderr: {}", err);
 }
 
 #[test]

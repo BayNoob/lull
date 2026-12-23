@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::ast::{BinOp, TypeRef, TypeTag};
@@ -291,11 +291,19 @@ impl Vm {
                     auto_start,
                 )
             });
+        // Each VM (and each task thread) gets a distinct PRNG seed derived from
+        // host time plus a process-wide counter, without a global lock.
+        let seed = host.clock_secs().to_bits()
+            ^ host.unix_secs().to_bits().rotate_left(17)
+            ^ RNG_COUNTER
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let native_ctx = NativeCtx {
             host: host.clone(),
             source_name: Arc::from("<main>"),
             thread_factory: Some(factory),
             int_cache: Rc::new(RefCell::new(IntStrCache::new())),
+            rng: RngState::new(seed),
         };
         Self {
             stack: Vec::new(),
@@ -1021,6 +1029,25 @@ impl Vm {
         }
     }
 
+    /// Formats the current call stack innermost-first for `err.trace`.
+    fn capture_trace(&self) -> Option<String> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        for f in self.frames.iter().rev() {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            let (line, _) = f.proto.chunk.line_at(f.ip);
+            out.push_str(&format!(
+                "at {} ({}:{})",
+                f.proto.name, f.proto.source_name, line
+            ));
+        }
+        Some(out)
+    }
+
     /// On error, jumps to the innermost `try` handler.
     fn handle_error(&mut self, err: LullError) -> Result<(), LullError> {
         let Some(h) = self.handlers.pop() else {
@@ -1030,23 +1057,7 @@ impl Vm {
             self.frames.truncate(h.frame_idx + 1);
         }
         self.stack.truncate(h.stack_top);
-        let mut table = Table::new();
-        let _ = table.set(
-            Value::from_str("kind"),
-            Value::from_str(err.kind.as_str()),
-        );
-        let _ = table.set(Value::from_str("message"), Value::from_string(err.message));
-        let line_value = match err.line {
-            Some(line) => Value::Number(line as f64),
-            None => Value::Nil,
-        };
-        let _ = table.set(Value::from_str("line"), line_value);
-        let file_value = match &err.file {
-            Some(file) => Value::from_string(file.clone()),
-            None => Value::Nil,
-        };
-        let _ = table.set(Value::from_str("file"), file_value);
-        self.stack.push(Value::Table(Rc::new(RefCell::new(table))));
+        self.stack.push(error_table_value(&err));
         self.frames[h.frame_idx].ip = h.handler_ip;
         Ok(())
     }
@@ -1119,6 +1130,10 @@ impl Vm {
                     let e = match source_name {
                         Some(src) if !src.is_empty() => e.with_file(&src),
                         _ => e,
+                    };
+                    let e = match self.capture_trace() {
+                        Some(trace) => e.with_trace(trace),
+                        None => e,
                     };
                     if let Err(e) = self.handle_error(e) {
                         self.cleanup_after_abort();
@@ -2942,16 +2957,18 @@ impl Vm {
                 }
             }
             View::Table(t) => {
-                if let Some(kind) = stdlib::builtin_method_kind(&object, name) {
-                    self.sync_native_source();
-                    let result = {
-                        let ctx = &mut self.native_ctx;
-                        let args = &self.stack[obj_idx + 1..];
-                        stdlib::call_method(ctx, &object, kind, args)?
-                    };
-                    self.stack.truncate(obj_idx);
-                    self.stack.push(result);
-                    return Ok(Step::Continue);
+                if !t.borrow().is_builtin_module() {
+                    if let Some(kind) = stdlib::builtin_method_kind(&object, name) {
+                        self.sync_native_source();
+                        let result = {
+                            let ctx = &mut self.native_ctx;
+                            let args = &self.stack[obj_idx + 1..];
+                            stdlib::call_method(ctx, &object, kind, args)?
+                        };
+                        self.stack.truncate(obj_idx);
+                        self.stack.push(result);
+                        return Ok(Step::Continue);
+                    }
                 }
                 let v = t.borrow().get(&Value::String(Rc::from(&**name)))?;
                 self.stack[obj_idx] = v.clone();
@@ -2985,12 +3002,14 @@ impl Vm {
     fn get_member(&mut self, object: Value, name: &Arc<str>) -> Result<(), LullError> {
         match object.view() {
             View::Table(t) => {
-                if let Some(bound) = stdlib::builtin_member(&object, name) {
-                    self.stack.push(bound);
-                } else {
-                    let v = t.borrow().get(&Value::String(Rc::from(&**name)))?;
-                    self.stack.push(v);
+                if !t.borrow().is_builtin_module() {
+                    if let Some(bound) = stdlib::builtin_member(&object, name) {
+                        self.stack.push(bound);
+                        return Ok(());
+                    }
                 }
+                let v = t.borrow().get(&Value::String(Rc::from(&**name)))?;
+                self.stack.push(v);
                 Ok(())
             }
             View::String(_) | View::Number(_) | View::Channel(_) | View::Thread(_) => {
@@ -3110,6 +3129,21 @@ impl Vm {
         let View::String(raw) = path.view() else {
             return Err(type_error("String", &path));
         };
+        // Virtual built-in modules (`import("json")`, `import("fs")`) bypass
+        // host module resolution and are cached per VM like normal modules.
+        if raw.as_str() == "json" || raw.as_str() == "fs" {
+            let key = format!("<builtin:{}>", raw.as_str());
+            if let Some(ModuleState::Loaded(v)) = self.modules.get(&key) {
+                let v = v.clone();
+                self.stack.push(v);
+                return Ok(Step::Continue);
+            }
+            let module = stdlib::builtin_module(raw.as_str()).expect("builtin module");
+            self.modules
+                .insert(key, ModuleState::Loaded(module.clone()));
+            self.stack.push(module);
+            return Ok(Step::Continue);
+        }
         let mut target = raw.as_str().to_string();
         if !target.ends_with(".lull") {
             target.push_str(".lull");
@@ -3363,6 +3397,38 @@ fn check_named_type(name: &str, value: &Value) -> Result<(), LullError> {
     ))
 }
 
+/// Process-wide VM/thread counter mixed into the initial PRNG seed.
+static RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+/// Builds the error table exposed to `catch e` and `thread.error()`.
+pub(crate) fn error_table_value(err: &LullError) -> Value {
+    let mut table = Table::new();
+    let _ = table.set(
+        Value::from_str("kind"),
+        Value::from_str(err.kind.as_str()),
+    );
+    let _ = table.set(
+        Value::from_str("message"),
+        Value::from_string(err.message.clone()),
+    );
+    let line_value = match err.line {
+        Some(line) => Value::Number(line as f64),
+        None => Value::Nil,
+    };
+    let _ = table.set(Value::from_str("line"), line_value);
+    let file_value = match &err.file {
+        Some(file) => Value::from_string(file.clone()),
+        None => Value::Nil,
+    };
+    let _ = table.set(Value::from_str("file"), file_value);
+    let trace_value = match &err.trace {
+        Some(trace) => Value::from_string(trace.clone()),
+        None => Value::Nil,
+    };
+    let _ = table.set(Value::from_str("trace"), trace_value);
+    Value::Table(Rc::new(RefCell::new(table)))
+}
+
 /// Rebuilds a `LullError` from a caught error table (`throw` rethrow path).
 fn error_from_caught_value(v: &Value) -> LullError {
     let View::Table(t) = v.view() else {
@@ -3394,6 +3460,11 @@ fn error_from_caught_value(v: &Value) -> LullError {
     if let View::String(s) = t.get_str("file").view() {
         if !s.is_empty() {
             e.file = Some(s.as_str().to_string());
+        }
+    }
+    if let View::String(s) = t.get_str("trace").view() {
+        if !s.is_empty() {
+            e.trace = Some(s.as_str().to_string());
         }
     }
     e

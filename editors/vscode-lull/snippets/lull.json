@@ -148,5 +148,43 @@
       "temp(${1:read}, ${2:write}) var ${3:name} = ${4:value}"
     ],
     "description": "Quota-limited temp variable"
+  },
+  "Break loop": {
+    "prefix": "breakloop",
+    "body": [
+      "break loop"
+    ],
+    "description": "Exit the innermost enclosing loop (skipping nested switches)"
+  },
+  "Break switch": {
+    "prefix": "breakswitch",
+    "body": [
+      "break switch"
+    ],
+    "description": "Exit the innermost enclosing switch"
+  },
+  "JSON module": {
+    "prefix": "json",
+    "body": [
+      "var json = import(\"json\")",
+      "var doc = json.parse(${1:text})",
+      "$0"
+    ],
+    "description": "Import the virtual json module"
+  },
+  "FS module": {
+    "prefix": "fs",
+    "body": [
+      "var fs = import(\"fs\")",
+      "$0"
+    ],
+    "description": "Import the Host-gated virtual fs module"
+  },
+  "Random seed": {
+    "prefix": "random",
+    "body": [
+      "random.seed(${1:42})"
+    ],
+    "description": "Seed the per-VM random generator"
   }
 }

@@ -473,7 +473,7 @@ fn collect_nested_refs_stmt(s: &Stmt, out: &mut CaptureInfo) {
             collect_nested_refs_stmts(catch_body, out);
         }
         StmtKind::Block(b) => collect_nested_refs_stmts(b, out),
-        StmtKind::Break | StmtKind::Continue | StmtKind::Empty => {}
+        StmtKind::Break(_) | StmtKind::Continue | StmtKind::Empty => {}
     }
 }
 
@@ -734,7 +734,7 @@ fn free_refs_stmt(s: &Stmt, scopes: &mut RefScopes, out: &mut CaptureInfo) {
             scopes.pop();
         }
         StmtKind::Block(b) => free_refs_block(b, scopes, out),
-        StmtKind::Break | StmtKind::Continue | StmtKind::Empty => {}
+        StmtKind::Break(_) | StmtKind::Continue | StmtKind::Empty => {}
     }
 }
 
@@ -1507,7 +1507,7 @@ impl Compiler {
                 cases,
                 default,
             } => self.compile_switch(subject.as_ref(), cases, default.as_ref(), stmt.line, stmt.col),
-            StmtKind::Break => self.compile_break(stmt.line, stmt.col),
+            StmtKind::Break(target) => self.compile_break(*target, stmt.line, stmt.col),
             StmtKind::Continue => self.compile_continue(stmt.line, stmt.col),
             StmtKind::Try {
                 body,
@@ -3071,19 +3071,32 @@ impl Compiler {
         Ok(())
     }
 
-    fn compile_break(&mut self, line: u32, col: u32) -> Result<(), LullError> {
-        let Some(ctrl) = self.cur().ctrls.last() else {
-            return Err(LullError::syntax(
-                "'break' can only be used inside a loop or switch",
-                line,
-                col,
-            ));
+    fn compile_break(
+        &mut self,
+        target: Option<BreakTarget>,
+        line: u32,
+        col: u32,
+    ) -> Result<(), LullError> {
+        let pos = match target {
+            None => self.cur().ctrls.len().checked_sub(1),
+            Some(BreakTarget::Loop) => self.cur().ctrls.iter().rposition(|c| c.is_loop),
+            Some(BreakTarget::Switch) => self.cur().ctrls.iter().rposition(|c| !c.is_loop),
         };
-        let target_depth = ctrl.break_depth;
-        let try_depth = ctrl.try_depth;
+        let Some(pos) = pos else {
+            let msg = match target {
+                Some(BreakTarget::Loop) => "'break loop' can only be used inside a loop",
+                Some(BreakTarget::Switch) => "'break switch' can only be used inside a switch",
+                None => "'break' can only be used inside a loop or switch",
+            };
+            return Err(LullError::syntax(msg, line, col));
+        };
+        let (target_depth, try_depth) = {
+            let c = &self.cur().ctrls[pos];
+            (c.break_depth, c.try_depth)
+        };
         self.emit_unwind(target_depth, try_depth);
         let j = self.emit_jump();
-        self.cur_mut().ctrls.last_mut().unwrap().break_jumps.push(j);
+        self.cur_mut().ctrls[pos].break_jumps.push(j);
         Ok(())
     }
 

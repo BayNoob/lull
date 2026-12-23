@@ -79,7 +79,7 @@
       <section class="hero" id="top">
         <div class="hero-inner">
           <img class="hero-logo" src="assets/lull-icon.svg" width="80" height="80" alt="lull logo: a white ribbon letter l with an orbital ring and sparkle">
-          <p class="eyebrow"><a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">v0.4.3</a> · Rust bytecode VM · std only</p>
+          <p class="eyebrow"><a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">v0.5.0</a> · Rust bytecode VM · std only</p>
           <h1>Quiet syntax.<br><span class="grad">Zero noise.</span></h1>
           <p class="lead">lull is a small scripting language built on a bytecode compiler, stack VM, and embeddable core engine. It gives you classes, closures, quotas, and isolated tasks with a compact, readable syntax — and a runtime you can embed in Rust.</p>
           <div class="hero-actions">
@@ -177,7 +177,7 @@ print("nested: {"inner {name}"}")                # nested: inner lull</code></pr
         <div class="callout">
           <strong>Rules:</strong> interpolations are single-line and may contain nested strings, nested interpolations, table literals, and nested braces. Empty or unterminated interpolations (<code>{}</code>, <code>{x</code>) are syntax errors with the real source position.
         </div>
-        <p>String methods: <code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code>. Concatenation is explicit: <code>String + String</code> works, while <code>"a" + 1</code> raises <code>TypeError</code>.</p>
+        <p>String methods: <code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code>, <code>.split(sep)</code> (<code>""</code> splits into characters), <code>.slice(start, end?)</code> (UTF-8 character indices, Python-style negative/clamped), <code>.replace(old, new)</code> (all occurrences), <code>.startsWith(s)</code>, and <code>.endsWith(s)</code>. Concatenation is explicit: <code>String + String</code> works, while <code>"a" + 1</code> raises <code>TypeError</code>.</p>
       </section>
 
       <section id="tables">
@@ -199,12 +199,12 @@ print(data.("0"))      # string zero
 print(data.name)       # lull
 print(data.site)       # value
 print(data.("len"))    # raw key; data.len() calls the method</code></pre>
-        <p>Square-bracket indexing is rejected: <code>data[0]</code> is a <code>SyntaxError</code>. Table methods: <code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code>.</p>
+        <p>Square-bracket indexing is rejected: <code>data[0]</code> is a <code>SyntaxError</code>. Table methods: <code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code>, <code>.join(sep)</code>, <code>.reverse()</code> (in place, returns the receiver), <code>.sort()</code> (in place on all-Number or all-String positional values, returns the receiver), and <code>.copy()</code> (shallow copy). Built-in method names win over same-named table keys; read the raw key with <code>data.("len")</code>. Virtual module tables from <code>import("fs")</code> / <code>import("json")</code> are the exception: their module keys win, so <code>fs.remove(path)</code> calls the module function.</p>
       </section>
 
       <section id="control-flow">
         <h2>Control flow</h2>
-        <p>lull keeps familiar forms and makes <code>switch</code> multi-match in <strong>both</strong> value mode (<code>switch value { ... }</code>) and condition mode (<code>switch { ... }</code>): every matching <code>case</code> runs in order until a <code>break</code>. Inside a <code>case</code>, <code>break</code> exits only the innermost <code>switch</code>, never an enclosing loop.</p>
+        <p>lull keeps familiar forms and makes <code>switch</code> multi-match in <strong>both</strong> value mode (<code>switch value { ... }</code>) and condition mode (<code>switch { ... }</code>): every matching <code>case</code> runs in order until a <code>break</code>. A plain <code>break</code> exits the innermost loop or switch. Optional same-line targets make it explicit: <code>break switch</code> exits the innermost enclosing <code>switch</code> (even from inside a loop), and <code>break loop</code> exits the innermost enclosing loop (skipping nested switches). The target keyword must be on the same line as <code>break</code>.</p>
         <pre><code class="language-lull">var level = 12
 
 switch level {
@@ -240,8 +240,17 @@ for k, v in pairs(data) do {
 
 loop(500) {          # optional delay in microseconds
     break
+}
+
+for outer = 0, outer &lt; 3, outer++ {
+    switch outer {
+        case 1 { break switch }     # leaves only the switch
+    }
+    for inner = 0, inner &lt; 3, inner++ {
+        if inner == 1 { break loop }  # leaves the inner loop, not the switch
+    }
 }</code></pre>
-        <p>Also available: <code>if</code> / <code>elseif</code> / <code>else</code>, ternaries (<code>cond ? a : b</code>), short-circuit <code>and</code> / <code>or</code>, and <code>break</code> / <code>continue</code> for loops.</p>
+        <p>Also available: <code>if</code> / <code>elseif</code> / <code>else</code>, ternaries (<code>cond ? a : b</code>), short-circuit <code>and</code> / <code>or</code>, and <code>break</code> / <code>break loop</code> / <code>break switch</code> / <code>continue</code>.</p>
         <p><strong>Sugar and keywords:</strong> <code>then</code> after <code>if</code>/<code>elseif</code> and <code>do</code> after <code>while</code>/<code>for</code>/<code>for ... in pairs</code> are optional syntactic sugar with no semantic effect. <code>elseif</code> is the keyword for chained branches (<code>else if</code> is not valid).</p>
       </section>
 
@@ -319,15 +328,17 @@ print(key)                   # revived</code></pre>
 
       <section id="errors">
         <h2>Error handling</h2>
-        <p>Catch runtime errors with <code>try</code> / <code>catch</code>. A caught error is a table with <code>kind</code>, <code>message</code>, <code>line</code>, and <code>file</code>. Typed and chained catch clauses let you handle specific kinds in order.</p>
+        <p>Catch runtime errors with <code>try</code> / <code>catch</code>. A caught error is a table with <code>kind</code>, <code>message</code>, <code>line</code>, <code>file</code>, and <code>trace</code>. Typed and chained catch clauses let you handle specific kinds in order.</p>
         <pre><code class="language-lull">try {
     error("something went wrong")
 } catch err: TypeError {
     print("type problem")
 } catch err {
     print("{err.kind}: {err.message} at line {err.line}")
+    print(err.trace)
 }</code></pre>
-        <p>Standard kinds: <code>SyntaxError</code>, <code>TypeError</code>, <code>MutabilityError</code>, <code>TempExpiredError</code>, <code>TempError</code>, <code>AccessError</code>, <code>ValueError</code>, <code>ImportError</code>, and <code>RuntimeError</code>. A typed clause that does not match rethrows the original error so the next clause can try.</p>
+        <p><code>err.trace</code> is a multiline string listing the VM call stack innermost first, one frame per line as <code>at &lt;name&gt; (&lt;file&gt;:&lt;line&gt;)</code> (the top-level frame is <code>&lt;main&gt;</code>). It is <code>nil</code> when no VM frame trace is available.</p>
+        <p>Standard kinds: <code>SyntaxError</code>, <code>TypeError</code>, <code>MutabilityError</code>, <code>TempExpiredError</code>, <code>TempError</code>, <code>AccessError</code>, <code>ValueError</code>, <code>ImportError</code>, and <code>RuntimeError</code>. A typed clause that does not match rethrows the original error (preserving <code>kind</code>, <code>message</code>, <code>line</code>, <code>file</code>, and <code>trace</code>) so the next clause can try.</p>
       </section>
 
       <section id="modules">
@@ -341,6 +352,19 @@ public function add(a: Number, b: Number): Number {
     return a + b
 }</code></pre>
         <p>If a module has no explicit <code>return</code>, the result is a table containing its top-level <code>public</code> / <code>global</code> definitions. An explicit <code>return</code> overrides that table.</p>
+        <p><strong>Virtual built-in modules:</strong> <code>import("json")</code> and <code>import("fs")</code> return built-in module tables without file resolution.</p>
+        <pre><code class="language-lull">var json = import("json")
+var doc = json.parse("{\"hp\":100,\"items\":[\"sword\",\"potion\"],\"note\":null}")
+print(doc.hp)                       # 100
+print(json.stringify(doc))          # {"hp":100,"items":["sword","potion"],"note":null}
+print(json.stringify(doc, 2))       # pretty output with 2-space indent
+
+var fs = import("fs")
+fs.write("save.txt", json.stringify(doc))   # Host-gated: StdHost writes to disk
+print(fs.exists("save.txt"))                # true
+fs.remove("save.txt")</code></pre>
+        <p><code>json.parse</code> is strict JSON and preserves <code>null</code> (arrays become positional tables, objects become string-keyed tables; an object key with a <code>null</code> value stays present with a <code>nil</code> value so it round-trips). <code>json.stringify(value, pretty?)</code> serializes a table as a JSON array only when it has no map entries and contiguous positional keys <code>0..n-1</code> (empty table -> <code>[]</code>); otherwise it must be an all-string-keyed object table. <code>NaN</code>/<code>Infinity</code> serialize as <code>null</code>; circular/deep (&gt;256) or unsupported values raise <code>ValueError</code>. <code>pretty</code> is omitted/</code>false</code>/</code>nil</code> (compact), <code>true</code> (2 spaces), or an integer <code>0..=8</code> spaces.</p>
+        <p><code>fs</code> exposes <code>read(path)</code>, <code>write(path, text)</code>, <code>append(path, text)</code>, <code>exists(path)</code>, <code>remove(path)</code>, <code>listDir(path)</code> (sorted names), and <code>mkdir(path)</code>. Every operation goes through the <code>Host</code> trait: the default <code>Host</code> denies all access and <code>fs</code> reports <code>AccessError</code>; <code>StdHost</code> uses the real OS filesystem and reports failures as <code>RuntimeError</code> with <code>fs error: ...</code>.</p>
       </section>
 
       <section id="concurrency">
@@ -364,26 +388,30 @@ var a = task.spawn(function(channel) {
 }, autoCh)
 print(autoCh.recv()) # auto (no .start() needed)
 a.join()</code></pre>
-        <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, and <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"cancelled"</code>). Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>; <code>.tryRecv()</code> is non-blocking and returns <code>nil</code> when the channel is empty or the queued value when non-empty. Cancellation is cooperative and checked at safe points.</p>
-        <p>A thread that ends with an uncaught runtime error still reports <code>"done"</code> (it never reports <code>"failed"</code>). <code>.join()</code> rethrows the stored error once so <code>try/catch</code> can handle it; a later <code>.join()</code> returns <code>nil</code>.</p>
+        <p>Thread handles expose <code>.start()</code>, <code>.join()</code>, <code>.cancel()</code>, <code>.status()</code> (<code>"ready"</code>, <code>"running"</code>, <code>"done"</code>, <code>"failed"</code>, <code>"cancelled"</code>), and <code>.error()</code>. Channels expose <code>.send(v)</code>, <code>.recv()</code>, and <code>.tryRecv()</code>; <code>.tryRecv()</code> is non-blocking and returns <code>nil</code> when the channel is empty or the queued value when non-empty. Cancellation is cooperative and checked at safe points.</p>
+        <p>A thread that ends with an uncaught error (including a panic mapped to <code>RuntimeError</code>) reports <code>"failed"</code>. Its error is stored permanently: <code>t.error()</code> returns the error table (<code>kind</code>, <code>message</code>, <code>line</code>, <code>file</code>, <code>trace</code>) or <code>nil</code> when there is none. <code>.join()</code> still rethrows the stored error once so <code>try/catch</code> can handle it; a later <code>.join()</code> returns <code>nil</code>.</p>
       </section>
 
       <section id="stdlib">
         <h2>Standard library</h2>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Area</th><th>Available in v0.4.3</th></tr></thead>
+            <thead><tr><th>Area</th><th>Available in v0.5.0</th></tr></thead>
             <tbody>
               <tr><td>General</td><td><code>print(...)</code>, <code>input(prompt?)</code>, <code>pairs(tbl)</code>, <code>len(x)</code>, <code>typeof(x)</code>, <code>toString(x)</code>, <code>toNumber(x)</code>, <code>error(msg)</code></td></tr>
-              <tr><td>String</td><td><code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code></td></tr>
+              <tr><td>String</td><td><code>.len()</code>, <code>.upper()</code>, <code>.lower()</code>, <code>.trim()</code>, <code>.contains(s)</code>, <code>.split(sep)</code>, <code>.slice(start, end?)</code>, <code>.replace(old, new)</code>, <code>.startsWith(s)</code>, <code>.endsWith(s)</code></td></tr>
               <tr><td>Number</td><td><code>.toString()</code>, <code>.floor()</code>, <code>.ceil()</code>, <code>.abs()</code></td></tr>
-              <tr><td>Table</td><td><code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code></td></tr>
+              <tr><td>Table</td><td><code>.len()</code>, <code>.push(v)</code>, <code>.pop()</code>, <code>.hasKey(k)</code>, <code>.remove(k)</code>, <code>.join(sep)</code>, <code>.reverse()</code>, <code>.sort()</code>, <code>.copy()</code></td></tr>
+              <tr><td>math</td><td><code>math.abs/floor/ceil/round/trunc/sqrt/pow/sign/min/max/clamp</code>, constants <code>math.pi</code>, <code>math.e</code> (clamp with <code>lo &gt; hi</code> raises <code>ValueError</code>)</td></tr>
+              <tr><td>random</td><td><code>random.seed(n)</code>, <code>random.float()</code> / <code>random.next()</code>, <code>random.int(min, max)</code> (inclusive), <code>random.bool(p?)</code>, <code>random.pick(tbl)</code>, <code>random.shuffle(tbl)</code> (in place; per-VM state, no global lock)</td></tr>
+              <tr><td>json</td><td><code>import("json")</code>: <code>json.parse(text)</code>, <code>json.stringify(value, pretty?)</code> — strict parsing, <code>null</code> round-trip, array/object table rules, compact or 0–8-space pretty output</td></tr>
+              <tr><td>fs</td><td><code>import("fs")</code>: <code>read</code>, <code>write</code>, <code>append</code>, <code>exists</code>, <code>remove</code>, <code>listDir</code>, <code>mkdir</code> — Host-gated; default Host denies with <code>AccessError</code>, <code>StdHost</code> uses the real filesystem</td></tr>
               <tr><td>time</td><td><code>time.sleep(s)</code>, <code>time.wait(s)</code>, <code>time.clock()</code>, <code>time.os()</code>, <code>time.date(fmt?)</code></td></tr>
               <tr><td>task</td><td><code>task.spawn(fn, ...)</code>, <code>task.thread(fn, ...)</code>, <code>task.channel()</code></td></tr>
             </tbody>
           </table>
         </div>
-        <p><code>pairs</code> is only valid as <code>for k, v in pairs(tbl)</code>. <code>print</code> joins arguments with a single space and returns <code>nil</code>; integer-valued numbers print without <code>.0</code>.</p>
+        <p><code>pairs</code> is only valid as <code>for k, v in pairs(tbl)</code>. <code>print</code> joins arguments with a single space and returns <code>nil</code>; integer-valued numbers print without <code>.0</code>. <code>random.int</code> bounds must be safe integers (<code>|n| &lt;= 2^53 - 1</code>) with <code>min &lt;= max</code>. All <code>math</code> and <code>random</code> arguments must be <code>Number</code>s unless noted.</p>
       </section>
 
       <section id="cli">
@@ -397,7 +425,7 @@ a.join()</code></pre>
               <tr><td><code>lull --check &lt;file.lull&gt;</code></td><td>Adds bytecode compilation without executing; prints <code>OK &lt;file&gt;</code> or <code>Kind: message (line:col)</code>. Used by the VS Code extension.</td></tr>
               <tr><td><code>lull disasm &lt;file.lull&gt;</code></td><td>Prints readable bytecode with opcode indices, mnemonics, operands, and lines.</td></tr>
               <tr><td><code>lull repl</code></td><td>Interactive session with a persistent global environment; declarations survive, last non-nil expression prints.</td></tr>
-              <tr><td><code>lull --version</code>, <code>lull -V</code></td><td>Prints <code>lull 0.4.3</code> and exits with code <code>0</code>.</td></tr>
+              <tr><td><code>lull --version</code>, <code>lull -V</code></td><td>Prints <code>lull 0.5.0</code> and exits with code <code>0</code>.</td></tr>
             </tbody>
           </table>
         </div>
@@ -453,6 +481,7 @@ fn main() {
         <h2>Examples</h2>
         <ul class="link-list">
           <li><a href="https://github.com/BayNoob/lull/blob/main/examples/main.lull" target="_blank" rel="noopener"><code>examples/main.lull</code></a> — end-to-end tour: modules, tables, <code>temp</code>, <code>switch</code>, loops, classes, threads, channels, and <code>time</code>.</li>
+          <li><a href="https://github.com/BayNoob/lull/blob/main/examples/dungeon_lite.lull" target="_blank" rel="noopener"><code>examples/dungeon_lite.lull</code></a> — small game-like program using classes, JSON, <code>random</code>, <code>math</code>, table helpers, and <code>break loop</code>/<code>break switch</code>.</li>
           <li><a href="https://github.com/BayNoob/lull/blob/main/examples/math_util.lull" target="_blank" rel="noopener"><code>examples/math_util.lull</code></a> — small importable module with public functions.</li>
           <li><a href="https://github.com/BayNoob/lull/blob/main/examples/bench.lull" target="_blank" rel="noopener"><code>examples/bench.lull</code></a> — micro-benchmark comparing normal variables with <code>temp</code> variables.</li>
           <li><a href="https://github.com/BayNoob/lull/tree/main/editors/vscode-lull" target="_blank" rel="noopener"><code>editors/vscode-lull</code></a> — VS Code extension with syntax highlighting for interpolation, autocomplete, hover, diagnostics, quick fixes, snippets, and a Run command.</li>
@@ -463,14 +492,14 @@ fn main() {
         <h2>VS Code extension</h2>
         <p>The <a href="https://github.com/BayNoob/lull/tree/main/editors/vscode-lull" target="_blank" rel="noopener"><code>editors/vscode-lull</code></a> folder contains a VS Code extension for <code>.lull</code> files (extension id <code>lull-lang.lull</code>):</p>
         <ul>
-          <li><strong>Syntax highlighting</strong> for comments, strings with <code>{expr}</code> interpolation, numbers, keywords, types, user-defined type annotations, <code>temp.*</code>/<code>time.*</code>/<code>task.*</code>, functions, and operators.</li>
-          <li><strong>Autocomplete and hover docs:</strong> keywords, built-in types and functions with signatures, dot members (<code>time.</code>, <code>task.</code>, <code>temp.</code>, <code>self.</code>), and declarations in the current document.</li>
+          <li><strong>Syntax highlighting</strong> for comments, strings with <code>{expr}</code> interpolation, numbers, keywords, types, user-defined type annotations, <code>temp.*</code>/<code>time.*</code>/<code>task.*</code>/<code>math.*</code>/<code>random.*</code>/<code>json.*</code>/<code>fs.*</code>, functions, and operators.</li>
+          <li><strong>Autocomplete and hover docs:</strong> keywords, built-in types and functions with signatures, dot members (<code>time.</code>, <code>task.</code>, <code>temp.</code>, <code>math.</code>, <code>random.</code>, <code>json.</code>, <code>fs.</code>, <code>self.</code>), error fields (<code>kind</code>, <code>message</code>, <code>line</code>, <code>file</code>, <code>trace</code>), and declarations in the current document.</li>
           <li><strong>Diagnostics and quick fixes:</strong> runs <code>lull --check</code> on open, while typing (debounced), and on save; quick fixes for <code>case ==</code> in condition mode and unknown type annotations.</li>
           <li><strong>Run command:</strong> <code>lull: Run lull File</code> (editor title Run button, Command Palette, <code>Ctrl+Alt+R</code>) saves the file and runs it in an integrated terminal named <code>lull</code>.</li>
           <li><strong>Snippets</strong> for functions, classes, control flow, <code>switch</code>, <code>try/catch</code>, <code>task.thread</code>, and <code>temp</code>, plus the optional <strong>lull Dark</strong> color theme.</li>
         </ul>
-        <p>Install the <code>lull-0.4.3.vsix</code> from <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
-        <pre><code class="language-powershell">code --install-extension lull-0.4.3.vsix</code></pre>
+        <p>Install the <code>lull-0.5.0.vsix</code> from <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>:</p>
+        <pre><code class="language-powershell">code --install-extension lull-0.5.0.vsix</code></pre>
         <p>From a source checkout, package it yourself with <code>npx @vscode/vsce package --allow-missing-repository</code> inside <code>editors/vscode-lull</code>, then run <code>Developer: Reload Window</code> in VS Code. Set <code>lull.executablePath</code> if <code>lull</code> is not on your <code>PATH</code>. Autocomplete, hover, diagnostics, and quick fixes are implemented in the extension itself, not as a language server.</p>
       </section>
 
@@ -479,20 +508,20 @@ fn main() {
         <p>Every <code>v*</code> release attaches Windows, Linux, and macOS builds to <a href="https://github.com/BayNoob/lull/releases" target="_blank" rel="noopener">GitHub Releases</a>.</p>
         <h3>Windows</h3>
         <ul>
-          <li><code>lull-0.4.3-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.4.3.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
-          <li><code>lull-0.4.3-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
-          <li><code>lull-0.4.3.vsix</code> — VS Code extension package.</li>
+          <li><code>lull-0.5.0-windows-x64-setup.exe</code> — per-user Inno Setup installer that needs no administrator rights. It installs <code>lull.exe</code>, the icon, README, LICENSE, and the double-click runner into <code>%LOCALAPPDATA%\Programs\lull</code>, adds that folder to the current user's <code>PATH</code> (without duplicates, removed on uninstall), and registers <code>.lull</code> files with the lull icon and a pause-on-exit runner. The normal CLI (<code>lull file.lull</code>) never pauses. An optional task installs the bundled <code>lull-0.5.0.vsix</code> if the <code>code</code> command is on <code>PATH</code>.</li>
+          <li><code>lull-0.5.0-windows-x64.zip</code> — portable archive with <code>lull.exe</code>, the icon, the Windows scripts, README, and LICENSE; extract and run <code>lull.exe</code>.</li>
+          <li><code>lull-0.5.0.vsix</code> — VS Code extension package.</li>
         </ul>
         <h3>Linux x64 (Debian, Ubuntu, Arch, generic)</h3>
         <ul>
-          <li><code>lull-0.4.3-linux-x64.tar.gz</code> — statically linked musl binary with README and LICENSE; extract and put <code>lull</code> on <code>PATH</code>, for example <code>tar -xzf lull-0.4.3-linux-x64.tar.gz &amp;&amp; sudo install -m 755 lull /usr/local/bin/lull</code>. Works across x86_64 Linux distributions, including Debian/Ubuntu and Arch.</li>
-          <li><code>lull_0.4.3_amd64.deb</code> — Debian/Ubuntu package; install with <code>sudo dpkg -i lull_0.4.3_amd64.deb</code> or <code>sudo apt install ./lull_0.4.3_amd64.deb</code>.</li>
-          <li><code>PKGBUILD</code> — Arch Linux build recipe. Download it together with <code>lull-0.4.3-linux-x64.tar.gz</code> into one folder and run <code>makepkg -si</code>.</li>
+          <li><code>lull-0.5.0-linux-x64.tar.gz</code> — statically linked musl binary with README and LICENSE; extract and put <code>lull</code> on <code>PATH</code>, for example <code>tar -xzf lull-0.5.0-linux-x64.tar.gz &amp;&amp; sudo install -m 755 lull /usr/local/bin/lull</code>. Works across x86_64 Linux distributions, including Debian/Ubuntu and Arch.</li>
+          <li><code>lull_0.5.0_amd64.deb</code> — Debian/Ubuntu package; install with <code>sudo dpkg -i lull_0.5.0_amd64.deb</code> or <code>sudo apt install ./lull_0.5.0_amd64.deb</code>.</li>
+          <li><code>PKGBUILD</code> — Arch Linux build recipe. Download it together with <code>lull-0.5.0-linux-x64.tar.gz</code> into one folder and run <code>makepkg -si</code>.</li>
         </ul>
         <h3>macOS</h3>
         <ul>
-          <li><code>lull-0.4.3-macos-arm64.tar.gz</code> — Apple Silicon build; extract and run <code>./lull</code>, or move it onto <code>PATH</code>.</li>
-          <li><code>lull-0.4.3-macos-x64.tar.gz</code> — Intel build; same usage.</li>
+          <li><code>lull-0.5.0-macos-arm64.tar.gz</code> — Apple Silicon build; extract and run <code>./lull</code>, or move it onto <code>PATH</code>.</li>
+          <li><code>lull-0.5.0-macos-x64.tar.gz</code> — Intel build; same usage.</li>
         </ul>
         <p>macOS binaries are not code-signed or notarized in this release. Gatekeeper may block the first launch; allow it under System Settings → Privacy &amp; Security → Open Anyway, or run <code>xattr -d com.apple.quarantine ./lull</code> after extracting.</p>
         <h3>Windows source scripts</h3>
@@ -501,21 +530,21 @@ fn main() {
 powershell -ExecutionPolicy Bypass -File scripts\windows\install-lull-windows.ps1
 # undo later:
 powershell -ExecutionPolicy Bypass -File scripts\windows\uninstall-lull-windows.ps1</code></pre>
-        <p>Double-clicking a <code>.lull</code> file runs <code>scripts/windows/lull-run.cmd</code>, which keeps the console open after the program exits. The <code>.ico</code> is registered as the file icon; the <code>lull.exe</code> binary itself does not embed an icon in this release.</p>
+        <p>Double-clicking a <code>.lull</code> file runs <code>scripts/windows/lull-run.cmd</code>, which keeps the console open after the program exits. The <code>.ico</code> is registered as the file icon. The CLI build also attempts to embed <code>assets/lull-icon.ico</code> into <code>lull.exe</code> via <code>crates/lull-cli/build.rs</code> whenever a Windows resource compiler (<code>rc</code> or <code>windres</code>) is available; without one the build succeeds with no embedded executable icon.</p>
       </section>
 
       <section id="roadmap">
         <h2>Status &amp; roadmap</h2>
-        <p>Release <strong>0.4.3</strong> implements the full language specification <strong>v0.4.3</strong>: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling, modules, isolated tasks, standard library, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
-        <p>Planned for <strong>v0.5+</strong> (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
+        <p>Release <strong>0.5.0</strong> implements language specification <strong>v0.5.0</strong>: lexer, parser, bytecode compiler, stack VM, classes, closures, <code>temp</code>, error handling with stack traces, modules (including virtual <code>json</code> and Host-gated <code>fs</code>), isolated tasks with <code>"failed"</code> status and <code>.error()</code>, <code>math</code>/<code>random</code>/String/Table additions, <code>break loop</code>/<code>break switch</code>, CLI, Rust embedding, VS Code extension, and string interpolation.</p>
+        <p>Planned for <strong>v0.6+</strong> (<a href="https://github.com/BayNoob/lull/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md §15</a>):</p>
         <ul>
           <li>Cranelift JIT / native binary compilation</li>
           <li>Typed, unboxed fast opcode dispatch (<code>ADD_NUM</code>, …)</li>
           <li>Dynamic Rust <code>cdylib</code> plugin loader</li>
           <li>Class inheritance (<code>class(Parent)</code>)</li>
-          <li>Full LSP integration and <code>fs</code> / <code>json</code> / <code>http</code> standard library</li>
+          <li>Full LSP integration and an <code>http</code> standard library</li>
         </ul>
-        <p>Not yet available: file, JSON, or network standard-library modules; inheritance; and JIT/native compilation. Until then, file and network access belongs in a Rust <code>Host</code> implementation.</p>
+        <p>Available since v0.5.0: <code>math</code>, <code>random</code>, <code>json</code>, and Host-gated <code>fs</code> modules. Not yet available: network access, inheritance, and JIT/native compilation; network access still belongs in a Rust <code>Host</code> / embedding layer.</p>
       </section>
 
       <footer class="site-footer">

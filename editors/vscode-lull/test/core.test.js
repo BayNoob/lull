@@ -47,12 +47,28 @@ function find(entries, label) {
 
   const temp = labels(core.getCompletions('temp.', ''));
   assert.deepStrictEqual(temp, ['left', 'set', 'reset', 'add', 'lock']);
+
+  const math = labels(core.getCompletions('math.', ''));
+  for (const name of ['abs', 'floor', 'ceil', 'round', 'trunc', 'sqrt', 'pow', 'sign', 'min', 'max', 'clamp', 'pi', 'e']) {
+    assert(math.includes(name), `missing math member: ${name}`);
+  }
+  const random = labels(core.getCompletions('random.', ''));
+  for (const name of ['seed', 'float', 'next', 'int', 'bool', 'pick', 'shuffle']) {
+    assert(random.includes(name), `missing random member: ${name}`);
+  }
+  const json = labels(core.getCompletions('json.', ''));
+  assert.deepStrictEqual(json, ['parse', 'stringify']);
+  const fs = labels(core.getCompletions('fs.', ''));
+  for (const name of ['read', 'write', 'append', 'exists', 'remove', 'listDir', 'mkdir']) {
+    assert(fs.includes(name), `missing fs member: ${name}`);
+  }
+  assert(core.getHover('remove', 'fs.', '').detail === 'fs.remove(path) -> nil');
 }
 
 // Common methods after a dot
 {
   const methods = labels(core.getCompletions('table.', ''));
-  for (const name of ['len', 'upper', 'lower', 'trim', 'contains', 'push', 'pop', 'hasKey', 'remove', 'toString', 'floor', 'ceil', 'abs', 'start', 'join', 'cancel', 'status', 'send', 'recv', 'tryRecv']) {
+  for (const name of ['len', 'upper', 'lower', 'trim', 'contains', 'split', 'slice', 'replace', 'startsWith', 'endsWith', 'push', 'pop', 'hasKey', 'remove', 'join', 'reverse', 'sort', 'copy', 'toString', 'floor', 'ceil', 'abs', 'start', 'join', 'cancel', 'status', 'error', 'send', 'recv', 'tryRecv']) {
     assert(methods.includes(name), `missing method: ${name}`);
   }
   assert(!methods.includes('print'), 'built-in print must not appear in the method list');
@@ -106,7 +122,7 @@ function find(entries, label) {
 {
   const doc = 'try { error("x") } catch err { print(err.kind) }';
   const members = labels(core.getCompletions('err.', doc));
-  assert.deepStrictEqual(members, ['kind', 'message', 'line', 'file']);
+  assert.deepStrictEqual(members, ['kind', 'message', 'line', 'file', 'trace']);
 }
 
 // User-defined classes are suggested and usable as type names

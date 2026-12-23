@@ -348,6 +348,13 @@ impl Stmt {
     }
 }
 
+/// Optional target of `break loop` / `break switch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakTarget {
+    Loop,
+    Switch,
+}
+
 /// Statement kinds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
@@ -412,7 +419,8 @@ pub enum StmtKind {
         cases: Vec<SwitchCase>,
         default: Option<Block>,
     },
-    Break,
+    /// `break`, `break loop` or `break switch`.
+    Break(Option<BreakTarget>),
     Continue,
     Try {
         body: Block,

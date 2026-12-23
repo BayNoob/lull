@@ -1,8 +1,8 @@
-# `lull` Programming Language Specification (v0.4.3 — Rust Bytecode VM)
+# `lull` Programming Language Specification (v0.5.0 — Rust Bytecode VM)
 
 - **Language / Extension:** `lull` / `.lull`
 - **Slogan:** *Quiet syntax. Zero noise.*
-- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`, `lull --version` / `lull -V` (prints `lull 0.4.3`)
+- **CLI:** `lull run <file.lull>`, `lull check <file.lull>`, `lull --check <file.lull>` (lex + parse + temp checks + bytecode compile, no execution), `lull repl`, `lull disasm <file.lull>`, `lull --version` / `lull -V` (prints `lull 0.5.0`)
 - **Runtime Architecture:** Cargo Workspace — `crates/lull-core` (embeddable library + bytecode VM) and `crates/lull-cli` (standalone CLI + `StdHost`).
 
 ---
@@ -12,7 +12,7 @@
 - **Fixed Local Slots:** Local variables are resolved at compile time to stack indices (`LOAD_LOCAL idx`, `STORE_LOCAL idx`); hot loops never do `HashMap` lookups.
 - **Zero-Cost Normal Variables:** `temp(read, write)` uses special opcodes (`LOAD_TEMP` / `STORE_TEMP`) only for slots declared with `temp`; normal `var`/`val` variables carry no counter overhead.
 - **Dual-Storage Unified `Table`:** 0-based contiguous non-negative integer keys (`0, 1, 2...`) live in a plain `Vec<Value>` array, while all other keys (strings, negative numbers, floats, sparse numbers) live in a separate map.
-- **`Host` Trait Isolation:** `lull-core` never talks directly to stdio, the filesystem, the clock, or OS sleep. All external interaction goes through the `Host` trait, which is `Send + Sync + 'static` (`StdHost` in the CLI, `SandboxHost` in embedded use).
+- **`Host` Trait Isolation:** `lull-core` never talks directly to stdio, the filesystem, the clock, or OS sleep. All external interaction goes through the `Host` trait, which is `Send + Sync + 'static` (`StdHost` in the CLI, `SandboxHost` in embedded use). This includes the virtual `fs` module (`fs_*` Host methods default to denying access).
 - **Native Interop:** With `Engine::register_native` and the macro-based `Engine::register_fn` (0..=4 parameters), Rust functions can be called directly from `.lull`.
 - **Fuel / Sandbox Support:** The VM is built so it can support an optional step counter (`max_steps`) and a `Host` boundary.
 
@@ -131,6 +131,7 @@ data.name = "lull 0.1"
 
 - **Forbidden:** `data.0` -> **`SyntaxError`** (parentheses are mandatory for numbers).
 - **Method precedence:** `data.len()` goes to the built-in method; the raw key is always read with `data.("len")`.
+- **Built-in virtual module tables (`import("json")`, `import("fs")`):** the module's own keys take precedence over built-in `Table` methods, so `fs.remove(path)` calls the `fs` module function (not the table `.remove()` method) and `json.parse(text)` calls the module function even if a method with that name were added later.
 
 ---
 
@@ -207,7 +208,12 @@ var p = Player("BayNoob", 100)   # no 'new'
 - `repeat { ... } until condition` — runs at least once; stops when `condition` becomes `true`; `until` can see local variables in the body.
 - `for i = 0, i < 10, i++ [do] { ... }` — 3 parts separated by commas; `i` is local to the loop (optional `: Type` supported).
 - `for key, value in pairs(tbl) [do] { ... }` — first the 0-based numeric keys in ascending order, then the remaining keys in insertion order.
-- `break` and `continue`: target the innermost loop (or, for `break` inside a `switch`, only the `switch`).
+- `continue`: targets the innermost loop.
+- `break` targets the innermost loop or switch. The optional same-line target keywords make the target explicit:
+  - `break` — exits the innermost loop or switch (for `break` inside a `switch`, only that `switch`).
+  - `break switch` — exits the innermost enclosing `switch`, even when nested inside one or more loops; outside any `switch` it is a `SyntaxError` (`'break switch' can only be used inside a switch`).
+  - `break loop` — exits the innermost enclosing loop, skipping any switches nested between the `break` and the loop; outside any loop it is a `SyntaxError` (`'break loop' can only be used inside a loop`).
+  - The target keyword must be on the **same line** as `break` (a newline ends the statement; a following `loop`/`switch` starts a new statement). `break` and `continue` outside their valid context are `SyntaxError`s.
 - **Optional keywords:** `then` after `if`/`elseif` and `do` after `while`/`for`/`for ... in pairs` are optional syntax sugar with no semantic effect. `elseif` is the keyword for chained branches; `else if` is not accepted (write `elseif`).
 
 ---
@@ -218,6 +224,7 @@ try {
     error("something went wrong")
 } catch err {
     print(err.kind + ": " + err.message)
+    print(err.trace)
 }
 
 try {
@@ -230,11 +237,12 @@ try {
     print(other.kind + ": " + other.message)
 }
 ```
-- `err` is a `Table`: `[kind = String, message = String, line = Number|nil, file = String|nil]`.
+- `err` is a `Table`: `[kind = String, message = String, line = Number|nil, file = String|nil, trace = String|nil]`.
   - `line` is the 1-based source line, `file` is the source name (for example the `.lull` path) when available.
+  - `trace` is a multiline `String` listing the VM call stack **innermost first**, one frame per line in the form `at <function-name> (<file>:<line>)` (for example `at inner (main.lull:12)`; the top-level frame is `<main>`). It is captured when a runtime error is raised, before the stack unwinds, and is `nil` when no VM frame trace is available. A typed catch clause that does not match rethrows the original error and preserves its `trace`.
 - Standard `kind` values: `SyntaxError`, `TypeError`, `MutabilityError`, `TempExpiredError`, `TempError`, `AccessError`, `ValueError`, `ImportError`, `RuntimeError`.
 - **Typed catch:** `catch err: SomeErrorKind { ... }` runs only when `err.kind` equals `SomeErrorKind`.
-- **Chained catch:** clauses are tried in order. A typed clause that does not match rethrows the original error (preserving `kind`, `message`, `line` and `file`) so the next clause can handle it. An untyped `catch err` matches any error; if no clause matches, the error propagates to the outer handler / caller.
+- **Chained catch:** clauses are tried in order. A typed clause that does not match rethrows the original error (preserving `kind`, `message`, `line`, `file` and `trace`) so the next clause can handle it. An untyped `catch err` matches any error; if no clause matches, the error propagates to the outer handler / caller.
 
 ---
 
@@ -242,48 +250,89 @@ try {
 - `var m = import("path/file.lull")` (`.lull` is appended automatically if missing; resolved via `Host` relative to the calling file).
 - Results are cached; cyclic `import` is detected and raises `ImportError`.
 - If there is an explicit `return`, that value is returned; otherwise a `Table` containing the top-level `public`/`global` definitions is returned.
+- **Virtual built-in modules:** `import("json")` and `import("fs")` return built-in module tables without touching the filesystem or the module cache for `.lull` files (they are resolved by exact name before file resolution). See section 14 for their APIs.
+  - `json` is pure computation and needs no `Host` support.
+  - `fs` goes through the `Host` trait (`fs_read`, `fs_write`, `fs_append`, `fs_exists`, `fs_remove`, `fs_list_dir`, `fs_mkdir`). The default `Host` implementations deny every operation, which `fs` reports as `AccessError` (`filesystem access is disabled by this Host`). `StdHost` in the CLI implements them with the real OS filesystem; OS failures are reported as `RuntimeError` with the message `fs error: <details>`.
 
 ---
 
 ## 13. Concurrency (`task`) — No Global Mutex
 - A lock is **never taken** on every variable read via `Arc<Mutex<...>>`.
-- `task.thread(fn, args...)` creates a new lightweight **isolated VM** and returns a `"ready"` handle that must be started with `.start()`. `task.spawn(fn, args...)` creates the same isolated VM but starts it immediately before returning the handle, so the worker may already be `"running"` or even `"done"` when the caller inspects it. In both cases the bytecode chunk plus argument/upvalue values are safely copied and the `Host` is shared via `Arc<dyn Host>`.
+- `task.thread(fn, args...)` creates a new lightweight **isolated VM** and returns a `"ready"` handle that must be started with `.start()`. `task.spawn(fn, args...)` creates the same isolated VM but starts it immediately before returning the handle, so the worker may already be `"running"` or even `"done"`/`"failed"` when the caller inspects it. In both cases the bytecode chunk plus argument/upvalue values are safely copied and the `Host` is shared via `Arc<dyn Host>`.
 - Communication between threads is done with **`task.channel()`**:
   - `var ch = task.channel()`
   - `ch.send(value)` -> sends a value to the channel
   - `ch.recv()` -> blocks until a value arrives
   - `ch.tryRecv()` -> non-blocking; returns the queued value if one is available, otherwise `nil`
-- `Thread` handle methods: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "cancelled"`).
+- `Thread` handle methods: `.start()`, `.join()`, `.cancel()`, `.status()` (`"ready" | "running" | "done" | "failed" | "cancelled"`), `.error()` (the stored error table of a failed thread, or `nil`).
 - **Thread lifecycle:** `task.thread` creates a thread in the `"ready"` state (it stays there until `.start()`); `task.spawn` starts it automatically, so its handle is already `"running"` or finished. A started thread enters `"running"` and ends as either
-  - `"done"` - normal completion (conceptually *completed*) or an uncaught error (conceptually *failed*; the error is stored and rethrown by `.join()`), or
-  - `"cancelled"` - cooperative cancellation, either immediately while `"ready"` or at the next safe point while `"running"`.
+  - `"done"` — normal completion, or
+  - `"failed"` — an uncaught error (including a panic mapped to `RuntimeError`); the error is stored permanently and can be inspected with `.error()`, while `.join()` rethrows it once, or
+  - `"cancelled"` — cooperative cancellation, either immediately while `"ready"` or at the next safe point while `"running"`.
 - **Safe-point cancellation:** a running thread checks its cancellation flag only at safe points (loop back-edges, function calls and `loop(delay)` waits), never mid-instruction. The cancellation error is not interceptable by `try/catch`, the VM unwinds cleanly, and the state becomes `"cancelled"`. `.join()` on a cancelled thread returns `nil`.
 
 ---
 
-## 14. Standard Library (v0.4.3)
+## 14. Standard Library (v0.5.0)
 - **General:** `print(...)`, `input(prompt?)`, `pairs(tbl)`, `len(x)`, `typeof(x)`, `toString(x)`, `toNumber(x)`, `error(msg)`
-- **String:** `.len()`, `.upper()`, `.lower()`, `.trim()`, `.contains(s)`
+- **String:** `.len()`, `.upper()`, `.lower()`, `.trim()`, `.contains(s)`, `.split(sep)`, `.slice(start, end?)`, `.replace(old, new)`, `.startsWith(s)`, `.endsWith(s)`
+  - `.split("")` returns one character per element; any other separator splits with Rust `str::split` semantics (empty parts are kept, so `"a-b".split("-")` -> `["a", "b"]` and `"a--b".split("-")` -> `["a", "", "b"]`). Returns a positional `Table`.
+  - `.slice(start, end?)` indexes by UTF-8 characters (not bytes), is Python-style (negative indices count from the end, out-of-range indices clamp to `0..=len`), and returns `""` when `end <= start`. Non-Number arguments raise `TypeError`; a non-finite or non-integer index raises `ValueError`.
+  - `.replace(old, new)` replaces every occurrence of `old` (literal text, including an empty `old` per Rust `str::replace`).
+  - `.startsWith(s)` / `.endsWith(s)` return a `Boolean`.
 - **Number:** `.toString()`, `.floor()`, `.ceil()`, `.abs()`
-- **Table:** `.len()`, `.push(v)`, `.pop()`, `.hasKey(k)`, `.remove(k)`
+- **Table:** `.len()`, `.push(v)`, `.pop()`, `.hasKey(k)`, `.remove(k)`, `.join(sep)`, `.reverse()`, `.sort()`, `.copy()`
+  - `.join(sep)` converts every occupied positional value with `toString` display rules and joins them with `sep` (`String` required, else `TypeError`).
+  - `.reverse()` reverses the occupied positional values **in place**, preserving slots and map entries, and returns the receiver table.
+  - `.sort()` sorts the occupied positional values **in place**, preserving slots and map entries, and returns the receiver table. The positional values must be all `Number` (sorted with total ordering) or all `String` (lexicographic); an empty table is allowed; mixed or other value types raise `TypeError`.
+  - `.copy()` returns a new shallow-copied `Table` (map entries and positional values copied; nested tables are still shared).
 - **`time`:** `time.sleep(s)`, `time.wait(s)` (returns the actual elapsed time), `time.clock()`, `time.os()`, `time.date(fmt?)`
 - **`task`:** `task.spawn(fn, ...)`, `task.thread(fn, ...)`, `task.channel()`
+- **`math` table:**
+  - Functions: `math.abs(n)`, `math.floor(n)`, `math.ceil(n)`, `math.round(n)`, `math.trunc(n)`, `math.sqrt(n)`, `math.pow(base, exp)`, `math.sign(n)`, `math.min(a, b, ...)`, `math.max(a, b, ...)`, `math.clamp(n, lo, hi)`.
+  - Constants: `math.pi`, `math.e`.
+  - Every argument must be a `Number` (`TypeError` otherwise); arity mismatches raise `TypeError`. `min`/`max` require at least 2 arguments. `sign(NaN)` returns `NaN`; `sign(0)` returns `0`. `clamp` returns `lo`, `n`, or `hi`; when `lo > hi` it raises `ValueError`.
+- **`random` table:**
+  - Each VM has its own PRNG state (no global lock); threads do not share random state. The VM is seeded from Host time (`clock_secs`/`unix_secs`) plus a process-wide counter, so default sequences differ across VMs and runs.
+  - `random.seed(n)` reseeds this VM's generator; `n` must be a finite `Number` (`TypeError`/`ValueError` otherwise). The same seed produces the same sequence in that VM.
+  - `random.float()` (alias `random.next()`) returns a `Number` in `[0, 1)`.
+  - `random.int(min, max)` returns an integer `Number` in `[min, max]` (inclusive). Bounds must be safe integers (`|n| <= 2^53 - 1`) with `min <= max` (`ValueError` otherwise, `TypeError` for non-Numbers).
+  - `random.bool(p?)` returns a `Boolean` with probability `p` (default `0.5`, `0` always false, `1` always true). `p` must be a finite `Number` in `[0, 1]` (`ValueError` otherwise).
+  - `random.pick(table)` returns a uniformly chosen occupied positional value; an empty positional array returns `nil`. Non-Table argument raises `TypeError`.
+  - `random.shuffle(table)` shuffles the occupied positional values in place (Fisher-Yates, preserving slots and map entries) and returns the receiver table.
+- **`json` virtual module (`var json = import("json")`):**
+  - `json.parse(text)` parses strict JSON and returns `Number`/`String`/`Boolean`/`nil`/`Table`. JSON arrays become positional `Table`s; JSON objects become `Table`s with string keys. `null` values are preserved: in objects the key remains present with a `nil` value (so it round-trips), and in arrays `nil` occupies its position. The parser is strict (no leading zeros, no trailing commas, no comments, finite number range, valid escapes including `\uXXXX` and surrogate pairs) and rejects nesting deeper than 256. Invalid input raises `ValueError`; non-String input raises `TypeError`.
+  - `json.stringify(value, pretty?)` serializes `nil` -> `null`, Booleans, finite Numbers, Strings (escaped), and Tables; `NaN`/`Infinity` serialize as `null`. A Table is serialized as a JSON **array** only when it has no map entries and its occupied positional keys are contiguous `0..n-1` (an empty table becomes `[]`). Otherwise it is serialized as a JSON **object**, which requires every map key to be a `String` and forbids positional entries (`ValueError` otherwise). Circular references raise `ValueError`; nesting deeper than 256 raises `ValueError`; unsupported value types (Function, Class, Instance, Thread, Channel) raise `ValueError`.
+  - `pretty` is optional: omitted, `false`, or `nil` -> compact; `true` -> 2 spaces per level; an integer Number `0..=8` -> that many spaces per level. Other values raise `ValueError` (non-integer/out-of-range Number) or `TypeError` (other types). Pretty output uses newlines and indentation; compact output has no extra whitespace.
+- **`fs` virtual module (`var fs = import("fs")`):** all paths are `String`s; every operation goes through the `Host` trait.
+  - `fs.read(path)` -> `String` file contents.
+  - `fs.write(path, text)` -> overwrites/creates the file; returns `nil`.
+  - `fs.append(path, text)` -> appends/creates; returns `nil`.
+  - `fs.exists(path)` -> `Boolean`.
+  - `fs.remove(path)` -> removes a file or an empty directory; returns `nil`.
+  - `fs.listDir(path)` -> positional `Table` of entry names, sorted lexicographically by `StdHost`.
+  - `fs.mkdir(path)` -> creates the directory (including parents for `StdHost`); returns `nil`.
+  - Denied by the Host -> `AccessError`; OS/Host I/O failure -> `RuntimeError` with `fs error: ...`; wrong argument types -> `TypeError`.
 
 ---
 
-## 14.1 Implementation Decisions (v0.4.3 Clarifications)
-- **`temp` inside a class:** Field-level `temp(...)` in a `class` body is a `SyntaxError` in v0.4.3; it is supported on outer variables holding a class and on method locals.
+## 14.1 Implementation Decisions (v0.5.0 Clarifications)
+- **`temp` inside a class:** Field-level `temp(...)` in a `class` body is a `SyntaxError`; it is supported on outer variables holding a class and on method locals.
 - **`pairs`:** Only the special form `for k, v in pairs(tbl)` exists. Calling `pairs(tbl)` on its own is an error (`ValueError`), and a non-`Table` argument raises `TypeError`. A key snapshot is taken at loop entry: first the 0-based numeric keys in ascending order, then the other keys in insertion order.
 - **`print`:** `print(a, b, ...)` joins its arguments with a single space (`" "`) and writes one line; `print()` prints an empty line; a `Number` with an integer value is printed without `.0`. Returns `nil`.
-- **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in v0.4.3. `not` precedence behaves as `(not a) == b`.
-- **Thread states:** `status()` returns lowercase: `"ready" | "running" | "done" | "cancelled"` (it never returns `"failed"`). Conceptually, a finished thread is *completed* or *failed*; both are reported as `"done"`, and failure is surfaced when `join()` rethrows the stored error exactly once (a later `join()` returns `nil`). Cancellation is reported as `"cancelled"`.
-  - `join()` -> `nil`; if `running` it waits, and if the thread raised an uncaught error it propagates that error to the calling thread (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done` (success) or `cancelled` it is a no-op returning `nil`.
-  - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`cancelled` it is a no-op.
+- **Small semantics:** `typeof(nil) == "nil"`. A default parameter is applied when the argument is missing or `nil`. `time.date()` defaults to UTC `YYYY-MM-DD HH:mm:ss` (pure `std`). Exponent notation like `1e5` does not exist in the language lexer (JSON input does accept exponent notation). `not` precedence behaves as `(not a) == b`.
+- **Error values:** `error(msg)` raises `RuntimeError`; if `msg` is not a string it is converted to text with `toString`. Every caught error table has the keys `kind`, `message`, `line`, `file`, and `trace` (values may be `nil` when unavailable). Re-throwing via a non-matching typed catch preserves the original `trace`.
+- **Thread states:** `status()` returns lowercase `"ready" | "running" | "done" | "failed" | "cancelled"`. A thread that finishes normally is `"done"`; a thread with an uncaught error (or panic) is `"failed"` and `.error()` returns its error table (a table with `kind`, `message`, `line`, `file`, `trace`); `.error()` on any other state returns `nil`. The error record is permanent, while `join()` rethrows the stored error exactly once (a later `join()` returns `nil`). Cancellation is reported as `"cancelled"`.
+  - `join()` -> `nil`; if `running` it waits, and if the thread ended `"failed"` it propagates the stored error to the calling thread on the first `join()` (`try/catch` can catch it); while `ready` it raises `RuntimeError`; while `done` (success), already-reported `failed`, or `cancelled` it is a no-op returning `nil`.
+  - `error()` -> the stored error table for a `"failed"` thread, otherwise `nil` (works before and after `join()`).
+  - `cancel()` -> while `ready`, immediately `"cancelled"`; while `running`, stops at the next VM step via a cooperative `AtomicBool` flag and becomes `"cancelled"`; while `done`/`failed`/`cancelled` it is a no-op.
   - `start()` -> works only in the `"ready"` state; otherwise `RuntimeError`.
-- **`error(msg)`:** `kind = "RuntimeError"`; if `msg` is not a string it is converted to text with `toString`.
+- **JSON null preservation:** JSON `null` in an object key keeps the key present with value `nil` (unlike ordinary table stores that drop `nil` values), so `json.parse("{\"x\":null}")` has key `"x"` and serializes back to `{"x":null}`. Positional array elements may also hold `nil` and serialize back as `null`.
+- **Built-in module tables:** tables returned by `import("json")` and `import("fs")` are marked internally so module keys win over built-in `Table` method names (for example `fs.remove`).
+- **Windows executable icon (CLI build):** `crates/lull-cli/build.rs` embeds `assets/lull-icon.ico` into `lull.exe` when a Windows resource compiler (`rc` or `windres`) is available at build time; if neither tool is present the build still succeeds and the icon is not embedded (Explorer file icons still come from the registered `.lull` association icon).
 
-## 15. Beyond v0.4.3 (v0.5+ Roadmap)
+## 15. Beyond v0.5.0 (Roadmap)
 - Cranelift JIT / native binary compiler
-- Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.4.3 architecture is left ready for this
+- Typed / unboxed fast opcode dispatch (`ADD_NUM`, etc.) — the v0.5.0 architecture is left ready for this
 - Dynamic Rust `cdylib` plugin loader (`import("lib.dll")`)
-- Class inheritance (`class(Parent)`), full LSP integration (the basic VS Code extension already exists), and `fs`/`json`/`http` stdlib.
+- Class inheritance (`class(Parent)`), full LSP integration (the basic VS Code extension already exists), and an `http` stdlib.

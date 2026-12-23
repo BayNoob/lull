@@ -59,6 +59,51 @@ impl IntStrCache {
     }
 }
 
+/// Per-VM `SplitMix64` pseudo-random generator state (pure Rust, zero crates).
+pub(crate) struct RngState {
+    state: u64,
+}
+
+impl RngState {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    /// Sets a deterministic seed for the current VM.
+    pub(crate) fn seed(&mut self, seed: u64) {
+        self.state = seed;
+    }
+
+    /// Next 64-bit pseudo-random word.
+    pub(crate) fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform float in `[0, 1)` (53 bits of precision).
+    pub(crate) fn next_f64(&mut self) -> f64 {
+        const SCALE: f64 = 1.0 / ((1u64 << 53) as f64);
+        ((self.next_u64() >> 11) as f64) * SCALE
+    }
+
+    /// Uniform integer in `[0, span)` without modulo bias (`span > 0`).
+    pub(crate) fn next_below(&mut self, span: u64) -> u64 {
+        if span <= 1 {
+            return 0;
+        }
+        let limit = u64::MAX - (u64::MAX % span);
+        loop {
+            let v = self.next_u64();
+            if v < limit {
+                return v % span;
+            }
+        }
+    }
+}
+
 /// Context provided during a native function call.
 pub struct NativeCtx {
     /// Bridge to the outside world.
@@ -69,6 +114,8 @@ pub struct NativeCtx {
     pub thread_factory: Option<Arc<ThreadFactory>>,
     /// VM-owned integer `toString` cache (internal, never exposed to scripts).
     pub(crate) int_cache: Rc<RefCell<IntStrCache>>,
+    /// VM-owned PRNG state for `random` (each VM / thread is seeded separately).
+    pub(crate) rng: RngState,
 }
 
 impl NativeCtx {
@@ -114,6 +161,11 @@ pub enum MethodKind {
     StrLower,
     StrTrim,
     StrContains,
+    StrSplit,
+    StrSlice,
+    StrReplace,
+    StrStartsWith,
+    StrEndsWith,
     NumToString,
     NumFloor,
     NumCeil,
@@ -123,6 +175,10 @@ pub enum MethodKind {
     TblPop,
     TblHasKey,
     TblRemove,
+    TblJoin,
+    TblReverse,
+    TblCopy,
+    TblSort,
     ChannelSend,
     ChannelRecv,
     ChannelTryRecv,
@@ -130,6 +186,7 @@ pub enum MethodKind {
     ThreadJoin,
     ThreadCancel,
     ThreadStatus,
+    ThreadError,
 }
 
 impl MethodKind {
@@ -140,6 +197,11 @@ impl MethodKind {
             MethodKind::StrLower => "lower",
             MethodKind::StrTrim => "trim",
             MethodKind::StrContains => "contains",
+            MethodKind::StrSplit => "split",
+            MethodKind::StrSlice => "slice",
+            MethodKind::StrReplace => "replace",
+            MethodKind::StrStartsWith => "startsWith",
+            MethodKind::StrEndsWith => "endsWith",
             MethodKind::NumToString => "toString",
             MethodKind::NumFloor => "floor",
             MethodKind::NumCeil => "ceil",
@@ -149,6 +211,10 @@ impl MethodKind {
             MethodKind::TblPop => "pop",
             MethodKind::TblHasKey => "hasKey",
             MethodKind::TblRemove => "remove",
+            MethodKind::TblJoin => "join",
+            MethodKind::TblReverse => "reverse",
+            MethodKind::TblCopy => "copy",
+            MethodKind::TblSort => "sort",
             MethodKind::ChannelSend => "send",
             MethodKind::ChannelRecv => "recv",
             MethodKind::ChannelTryRecv => "tryRecv",
@@ -156,6 +222,7 @@ impl MethodKind {
             MethodKind::ThreadJoin => "join",
             MethodKind::ThreadCancel => "cancel",
             MethodKind::ThreadStatus => "status",
+            MethodKind::ThreadError => "error",
         }
     }
 }

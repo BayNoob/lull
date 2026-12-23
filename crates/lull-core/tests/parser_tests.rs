@@ -419,7 +419,7 @@ fn strip_stmt(s: &Stmt) -> Stmt {
                 .collect(),
             default: default.as_ref().map(|b| strip_block(b)),
         },
-        StmtKind::Break => StmtKind::Break,
+        StmtKind::Break(t) => StmtKind::Break(*t),
         StmtKind::Continue => StmtKind::Continue,
         StmtKind::Try {
             body,
@@ -836,7 +836,7 @@ fn repeat_loop_while_forms() {
     match &s.kind {
         StmtKind::Loop { delay, body } => {
             assert!(delay.is_none());
-            assert!(matches!(body[0].kind, StmtKind::Break));
+            assert!(matches!(body[0].kind, StmtKind::Break(None)));
         }
         other => panic!("expected Loop: {:?}", other),
     }
@@ -1419,7 +1419,7 @@ fn class_members_default_to_private() {
 #[test]
 fn class_inheritance_is_syntax_error() {
     let e = assert_syntax_err("var C = class(Parent) { }");
-    assert!(e.message.contains("Inheritance") || e.message.contains("v0.4.3"), "message: {}", e.message);
+    assert!(e.message.contains("Inheritance") || e.message.contains("v0.5.0"), "message: {}", e.message);
     assert_syntax_err("var C = class (Parent) { }");
 }
 

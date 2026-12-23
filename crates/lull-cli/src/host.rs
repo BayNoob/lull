@@ -6,7 +6,7 @@ use std::io::{BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use lull_core::Host;
+use lull_core::{FsError, Host};
 
 /// Bridge to the real world.
 pub struct StdHost {
@@ -141,6 +141,55 @@ impl Host for StdHost {
 
     fn sleep_micros(&self, micros: u64) {
         std::thread::sleep(std::time::Duration::from_micros(micros));
+    }
+
+    // --- Opt-in filesystem access (`import("fs")`) ---
+
+    fn fs_read(&self, path: &str) -> Result<String, FsError> {
+        std::fs::read_to_string(path).map_err(|e| FsError::Io(e.to_string()))
+    }
+
+    fn fs_write(&self, path: &str, text: &str) -> Result<(), FsError> {
+        std::fs::write(path, text.as_bytes()).map_err(|e| FsError::Io(e.to_string()))
+    }
+
+    fn fs_append(&self, path: &str, text: &str) -> Result<(), FsError> {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| FsError::Io(e.to_string()))?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| FsError::Io(e.to_string()))
+    }
+
+    fn fs_exists(&self, path: &str) -> Result<bool, FsError> {
+        Ok(Path::new(path).exists())
+    }
+
+    fn fs_remove(&self, path: &str) -> Result<(), FsError> {
+        let meta = std::fs::metadata(path).map_err(|e| FsError::Io(e.to_string()))?;
+        if meta.is_dir() {
+            std::fs::remove_dir(path).map_err(|e| FsError::Io(e.to_string()))
+        } else {
+            std::fs::remove_file(path).map_err(|e| FsError::Io(e.to_string()))
+        }
+    }
+
+    fn fs_list_dir(&self, path: &str) -> Result<Vec<String>, FsError> {
+        let entries = std::fs::read_dir(path).map_err(|e| FsError::Io(e.to_string()))?;
+        let mut names: Vec<String> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| FsError::Io(e.to_string()))?;
+            names.push(entry.file_name().to_string_lossy().to_string());
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    fn fs_mkdir(&self, path: &str) -> Result<(), FsError> {
+        std::fs::create_dir_all(path).map_err(|e| FsError::Io(e.to_string()))
     }
 }
 
